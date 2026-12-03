@@ -266,3 +266,85 @@ test("空格键在改动树里切换勾选", async ({ page }) => {
   await expect(page.locator("#selected-count")).toHaveText("已选 1 / 2");
   await expect(row).toBeFocused();
 });
+
+test("冲突文件和嵌套仓库默认不勾选，也不能勾选", async ({ page }) => {
+  await page.evaluate(async () => {
+    window.fixture.setChange("both.txt", { status: "U", oldPath: null });
+    window.fixture.setChange("vendor/inner", { status: "N", oldPath: null });
+    await window.fixture.changed();
+  });
+  await expect(page.locator('[data-path="vendor/inner"]')).toBeVisible();
+  await expect(page.locator("#selected-count")).toHaveText("已选 2 / 2");
+  const refused = [
+    ["both.txt", /冲突/],
+    ["vendor/inner", /另一个 Git 仓库/],
+    ["vendor", /没有可以提交的文件/],
+  ] as const;
+  for (const [path, reason] of refused) {
+    const box = page.getByRole("checkbox", {
+      name: "提交时包含 " + path,
+      exact: true,
+    });
+    await expect(box).toBeDisabled();
+    await expect(box).not.toBeChecked();
+    await expect(box).toHaveAttribute("title", reason);
+  }
+  await page.locator("#select-all").uncheck();
+  await expect(page.locator("#selected-count")).toHaveText("已选 0 / 2");
+  await page.locator("#select-all").check();
+  await expect(page.locator("#select-all")).toBeChecked();
+  await expect(page.locator("#selected-count")).toHaveText("已选 2 / 2");
+
+  await page.locator("#commit-message").fill("Leave conflicts out");
+  await page.locator("#commit").click();
+  await expect
+    .poll(() => fixture(page).last("commit_changes"))
+    .toMatchObject({ paths: ["short.txt", "large.txt"] });
+});
+
+test("打开嵌套仓库只显示说明，不能放弃", async ({ page }) => {
+  await page.evaluate(async () => {
+    window.fixture.setChange("inner", { status: "N", oldPath: null });
+    await window.fixture.changed();
+  });
+  await page.locator('[data-path="inner"]').click();
+  await expect(page.locator("#change-label")).toHaveText("嵌套仓库");
+  await expect(page.locator("#file-note")).toHaveText(/另一个 Git 仓库/);
+  await expect(page.locator("#discard")).toBeHidden();
+  await expect(page.locator(".cm-editor")).toHaveCount(0);
+});
+
+test("提交完成但暂存区没同步时，清空提交信息并提醒", async ({ page }) => {
+  const warning = "提交已完成，但更新暂存区失败：index.lock 被占用。";
+  await page.evaluate(
+    (text) => window.fixture.warnNext("commit_changes", text),
+    warning,
+  );
+  await page.locator("#commit-message").fill("Warned");
+  await page.locator("#commit").click();
+  await expect(page.locator("#error span")).toHaveText(warning);
+  await expect(page.locator("#commit-message")).toHaveValue("");
+  await expect(page.locator("#ahead")).toHaveText("1");
+});
+
+test("Git 操作进行中不能关闭窗口", async ({ page }) => {
+  await page.evaluate(async () => {
+    window.fixture.setBranch({ ahead: 1 });
+    window.fixture.holdNext("push_branch");
+    await window.fixture.changed();
+  });
+  await page.locator("#push").click();
+  await expect(page.locator("#status")).toHaveText("正在推送…");
+  await page.evaluate(() => window.fixture.requestClose());
+  await expect(page.locator("#error span")).toHaveText(
+    "正在推送，完成或取消后才能关闭窗口。",
+  );
+  expect(await fixture(page).calls()).toEqual(["push_branch"]);
+
+  await page.getByRole("button", { name: "取消" }).click();
+  await expect(page.locator("#status")).toHaveText("已保存");
+  await page.evaluate(() => window.fixture.requestClose());
+  await expect
+    .poll(() => fixture(page).calls())
+    .toEqual(["push_branch", "cancel_operation", "plugin:window|destroy"]);
+});

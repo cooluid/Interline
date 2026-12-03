@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod model;
 mod repository;
+mod search_path;
 mod watch;
 mod workspace;
 
@@ -55,11 +56,11 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// Runs a user-started Git operation that `cancel_operation` can stop.
-async fn operation(
+async fn operation<T: Send + 'static>(
     state: &Session,
     root: &str,
-    job: impl FnOnce(&Repo) -> Result<(), String> + Send + 'static,
-) -> Result<(), String> {
+    job: impl FnOnce(&Repo) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     let (dir, git) = state.current(root)?;
     if !git {
         return Err("这个文件夹不是 Git 仓库".into());
@@ -155,13 +156,14 @@ async fn save_document(
     blocking(move || workspace::save(&dir, &path, &before, &after)).await
 }
 
+/// Returns a warning when the commit was made but something after it failed.
 #[tauri::command]
 async fn commit_changes(
     root: String,
     paths: Vec<String>,
     message: String,
     state: State<'_, Session>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     operation(&state, &root, move |repo| {
         repository::commit(repo, &paths, &message)
     })
@@ -199,6 +201,7 @@ fn cancel_operation(state: State<'_, Session>) -> Result<(), String> {
 }
 
 fn main() {
+    search_path::prepare();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())

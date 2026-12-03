@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type ChangeStatus = "A" | "M" | "D" | "R" | "U";
+/** `N` is an untracked folder that is a Git repository of its own. */
+export type ChangeStatus = "A" | "M" | "D" | "R" | "U" | "N";
 export interface Change {
   status: ChangeStatus;
   oldPath: string | null;
@@ -28,6 +29,8 @@ export interface FileData {
   exists: boolean;
   binary: boolean;
   tooLarge: boolean;
+  /** A folder, such as a submodule or a nested repository. */
+  directory: boolean;
 }
 
 /** Matches `MAX_TEXT_BYTES` in `src-tauri/src/workspace.rs`. */
@@ -39,6 +42,7 @@ export const changeLabels: Record<ChangeStatus, string> = {
   D: "删除",
   R: "重命名",
   U: "冲突",
+  N: "嵌套仓库",
 };
 
 export const emptySnapshot = (): Snapshot => ({
@@ -70,8 +74,9 @@ export const api = {
     invoke<FileData>("read_document", { root, path, basePath }),
   saveDocument: (root: string, path: string, before: string, after: string) =>
     invoke<void>("save_document", { root, path, before, after }),
+  /** Resolves to a warning when the commit was made but something after it failed. */
   commitChanges: (root: string, paths: string[], message: string) =>
-    invoke<void>("commit_changes", { root, paths, message }),
+    invoke<string | null>("commit_changes", { root, paths, message }),
   pushBranch: (root: string) => invoke<void>("push_branch", { root }),
   pullBranch: (root: string) => invoke<void>("pull_branch", { root }),
   discardChange: (root: string, path: string) =>

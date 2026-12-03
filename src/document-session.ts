@@ -35,7 +35,10 @@ export class DocumentSession {
     return this.path.split("/").pop() ?? "";
   }
   get unreadable() {
-    return !!this.file && (this.file.binary || this.file.tooLarge);
+    return (
+      !!this.file &&
+      (this.file.binary || this.file.tooLarge || this.file.directory)
+    );
   }
   get dirty() {
     return (
@@ -62,7 +65,9 @@ export class DocumentSession {
     const project = this.workspace.project!;
     const change = this.workspace.change(path);
     const basePath =
-      project.git && change?.status !== "A" ? change?.oldPath || path : null;
+      project.git && change?.status !== "A" && change?.status !== "N"
+        ? change?.oldPath || path
+        : null;
     return api.readDocument(project.root, path, basePath);
   }
 

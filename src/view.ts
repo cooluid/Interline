@@ -31,7 +31,11 @@ function statusText(
   return "就绪";
 }
 
-function fileNote(doc: DocumentSession) {
+function fileNote(workspace: Workspace, doc: DocumentSession) {
+  if (workspace.change(doc.path)?.status === "N")
+    return "这是另一个 Git 仓库，不会随当前项目提交。需要时请在终端把它加为子模块，或在它自己的仓库里提交。";
+  if (doc.file?.directory)
+    return "这是一个文件夹（例如子模块），没有可显示的文本。";
   if (doc.file?.tooLarge)
     return `文件超过 ${TEXT_LIMIT_MB} MB，为避免卡顿不在此显示。`;
   if (doc.file?.binary) return "此文件为二进制或非 UTF-8 编码，无法显示文本。";
@@ -129,7 +133,7 @@ export class View {
     el("filename").textContent = doc.name;
     el("crumb").textContent = doc.path.split("/").slice(0, -1).join(" / ");
     el("file-location").title = doc.path;
-    const note = fileNote(doc);
+    const note = fileNote(workspace, doc);
     el("file-note").textContent = note;
     el("file-note").hidden = !note;
     el("editor").hidden = !!note;
@@ -188,7 +192,7 @@ export class View {
     button("open").disabled = busy;
     button("welcome-open").disabled = busy;
 
-    const total = Object.keys(snapshot.changes).length;
+    const total = workspace.committablePaths.length;
     const chosen = workspace.selected.length;
     el("commit-panel").hidden = !repository || scope !== "changes" || !total;
     const all = el<HTMLInputElement>("select-all");
@@ -219,10 +223,7 @@ export class View {
         : branch.textContent;
     renderBranchActions(snapshot, repository, busy);
     const cancel = button("cancel-operation");
-    cancel.hidden =
-      !operations.running ||
-      operations.running === "discard" ||
-      operations.running === "commit";
+    cancel.hidden = !operations.cancellable;
     cancel.disabled = operations.cancelling;
   }
 
@@ -246,6 +247,7 @@ export class View {
       selection:
         scope === "changes" && project?.git
           ? {
+              allows: workspace.selection.allows,
               has: workspace.selection.has,
               set: (paths, included) => {
                 workspace.selection.set(paths, included);

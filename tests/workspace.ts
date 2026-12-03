@@ -1,6 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { ModelSettings, Snapshot } from "../src/api";
+import type { Change, ModelSettings, Snapshot } from "../src/api";
 
 const root = "/interline-test";
 const options = new URLSearchParams(location.search);
@@ -25,7 +25,7 @@ const head = (path: string) =>
   path === "short.txt"
     ? null
     : (disk.get(path) ?? "").replace("Line 1000\n", "Previous value\n");
-const changes: Record<string, { status: string; oldPath: string | null }> = {
+const changes: Record<string, Change> = {
   "short.txt": { status: "A", oldPath: null },
   "large.txt": { status: "M", oldPath: null },
 };
@@ -47,6 +47,7 @@ let confirmAnswer = true;
 let prompts = 0;
 const calls: { command: string; args: Record<string, unknown> }[] = [];
 const failures = new Map<string, string>();
+const warnings = new Map<string, string>();
 let held: { resolve(): void; reject(reason: string): void } | undefined;
 const holds = new Set<string>();
 
@@ -55,6 +56,8 @@ const fixture = {
   disk: (path: string) => disk.get(path),
   setDisk: (path: string, text: string) => void disk.set(path, text),
   setBranch: (next: Partial<typeof branch>) => void Object.assign(branch, next),
+  /** Adds or replaces a change in the fake repository. */
+  setChange: (path: string, change: Change) => void (changes[path] = change),
   /** Reports a file system change the way the Rust watcher does. */
   changed: () => emit("workspace-changed", root),
   answerConfirm: (answer: boolean) => void (confirmAnswer = answer),
@@ -65,6 +68,11 @@ const fixture = {
     calls.filter((c) => c.command === command).pop()?.args,
   failNext: (command: string, message: string) =>
     void failures.set(command, message),
+  /** Makes the next call of `command` succeed with a warning. */
+  warnNext: (command: string, message: string) =>
+    void warnings.set(command, message),
+  /** Asks to close the window, as the title bar button or Quit would. */
+  requestClose: () => emit("tauri://close-requested"),
   /** Keeps the next call of `command` running until it is cancelled. */
   holdNext: (command: string) => void holds.add(command),
   finishHeld: () => held?.resolve(),
@@ -96,7 +104,9 @@ async function operation(command: string, effect: () => void) {
   if (holds.delete(command))
     await new Promise<void>((resolve, reject) => (held = { resolve, reject }));
   effect();
-  return null;
+  const warning = warnings.get(command) ?? null;
+  warnings.delete(command);
+  return warning;
 }
 
 mockWindows("main");
@@ -133,6 +143,15 @@ mockIPC(
       case "list_files":
         return [...disk.keys()];
       case "read_document": {
+        if (changes[path]?.status === "N")
+          return {
+            text: null,
+            base: null,
+            exists: true,
+            binary: false,
+            tooLarge: false,
+            directory: true,
+          };
         const text = disk.get(path);
         if (text === undefined && removed.has(path))
           return {
@@ -197,6 +216,8 @@ mockIPC(
       case "cancel_operation":
         held?.reject("操作已取消");
         held = undefined;
+        return null;
+      case "plugin:window|destroy":
         return null;
       case "plugin:dialog|message": {
         prompts++;

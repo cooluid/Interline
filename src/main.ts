@@ -46,6 +46,7 @@ const operations = new Operations(workspace, doc, {
       okLabel,
       cancelLabel: "取消",
     }),
+  notify: (message) => showError(message),
   trashName: isMac ? "废纸篓" : "回收站",
 });
 const assistant = new CommitAssistant(workspace, operations, () =>
@@ -215,6 +216,13 @@ async function start() {
     if (e.payload === workspace.root) queueRefresh();
   });
   await getCurrentWindow().onCloseRequested(async (event) => {
+    // Quitting midway could leave a commit without its index update, or a pull half done.
+    const blocker = operations.closeBlocker;
+    if (blocker) {
+      event.preventDefault();
+      showError(blocker);
+      return;
+    }
     if (doc.saving || doc.dirty) {
       event.preventDefault();
       if (!doc.saving && (await doc.canLeave()))

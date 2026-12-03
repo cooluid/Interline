@@ -12,9 +12,16 @@ interface Node {
 
 /** Which files are included in the next commit. */
 export interface Selection {
+  /** Whether the file can be committed at all. */
+  allows(path: string): boolean;
   has(path: string): boolean;
   set(paths: string[], included: boolean): void;
 }
+
+const refused: Partial<Record<Change["status"], string>> = {
+  U: "有未解决的冲突，请在终端处理后再提交",
+  N: "这是另一个 Git 仓库，不会随当前项目提交",
+};
 
 export interface TreeOptions {
   paths: string[];
@@ -61,18 +68,23 @@ function fileIcon(name: string): IconName {
   return "text";
 }
 
-function checkbox(node: Node, selection: Selection, locked: boolean) {
+function checkbox(node: Node, options: TreeOptions, selection: Selection) {
   const box = document.createElement("input");
   box.type = "checkbox";
   box.className = "tree-check";
   // Rows stay the only tab stop; Space on a row toggles its checkbox.
   box.tabIndex = -1;
-  const included = node.files.filter((path) => selection.has(path)).length;
-  box.checked = included === node.files.length;
+  const eligible = node.files.filter((path) => selection.allows(path));
+  const included = eligible.filter((path) => selection.has(path)).length;
+  box.checked = eligible.length > 0 && included === eligible.length;
   box.indeterminate = included > 0 && !box.checked;
-  box.disabled = locked;
+  box.disabled = !!options.locked || !eligible.length;
+  if (!eligible.length) {
+    const status = options.changes[node.path]?.status;
+    box.title = (status && refused[status]) || "这里没有可以提交的文件";
+  }
   box.setAttribute("aria-label", "提交时包含 " + node.path);
-  box.onchange = () => selection.set(node.files, box.checked);
+  box.onchange = () => selection.set(eligible, box.checked);
   return box;
 }
 
@@ -95,7 +107,8 @@ function row(node: Node, depth: number, open: boolean, options: TreeOptions) {
   } else {
     const spacer = document.createElement("i");
     spacer.className = "indent-spacer";
-    item.append(spacer, icon(fileIcon(node.name)));
+    const nested = options.changes[node.path]?.status === "N";
+    item.append(spacer, icon(nested ? "folder" : fileIcon(node.name)));
     const selected = node.path === options.current;
     item.classList.toggle("selected", selected);
     item.setAttribute("aria-selected", String(selected));
@@ -118,7 +131,7 @@ function row(node: Node, depth: number, open: boolean, options: TreeOptions) {
   const wrapper = document.createElement("div");
   wrapper.className = "tree-item";
   wrapper.setAttribute("role", "none");
-  wrapper.append(checkbox(node, options.selection, !!options.locked), item);
+  wrapper.append(checkbox(node, options, options.selection), item);
   return wrapper;
 }
 

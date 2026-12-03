@@ -331,6 +331,10 @@ aside {
   color: var(--red);
   background: var(--red-bg);
 }
+.b-N {
+  color: var(--soft);
+  background: var(--surface);
+}
 .sidebar-foot,
 footer {
   display: flex;

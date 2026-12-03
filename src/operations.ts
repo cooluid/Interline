@@ -20,6 +20,8 @@ export interface OperationHost {
   /** Re-reads the workspace; `force` drops an unsaved draft of the open file. */
   refresh(force: boolean): Promise<void>;
   confirm(message: string, okLabel: string): Promise<boolean>;
+  /** Shows a message that does not stop the operation, such as a warning after it. */
+  notify(message: string): void;
   trashName: string;
 }
 
@@ -38,10 +40,27 @@ export class Operations {
     return !!this.running || this.doc.saving;
   }
 
+  /** Whether the running operation can be stopped midway. */
+  get cancellable() {
+    return this.running === "push" || this.running === "pull";
+  }
+
+  /** Why the window cannot close right now, if it cannot. */
+  get closeBlocker() {
+    if (!this.running) return undefined;
+    const action = operationLabels[this.running].replace("…", "");
+    return this.cancellable
+      ? `${action}，完成或取消后才能关闭窗口。`
+      : `${action}，完成后才能关闭窗口。`;
+  }
+
   /** The open file's change, if it can be discarded. */
   get discardable() {
     const change = this.workspace.change(this.doc.path);
-    return this.workspace.project?.git && change?.status !== "U"
+    return this.workspace.project?.git &&
+      change &&
+      change.status !== "U" &&
+      change.status !== "N"
       ? change
       : undefined;
   }
@@ -85,9 +104,10 @@ export class Operations {
     const paths = this.workspace.selected;
     if (!paths.length || !message.trim() || this.busy) return false;
     if (!(await this.saveSelectedDraft(paths, "提交"))) return false;
-    return this.run("commit", (root) =>
-      api.commitChanges(root, paths, message),
-    );
+    return this.run("commit", async (root) => {
+      const warning = await api.commitChanges(root, paths, message);
+      if (warning) this.host.notify(warning);
+    });
   }
 
   push() {

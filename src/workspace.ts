@@ -13,7 +13,7 @@ export class Workspace {
     changes: new Set(),
     files: new Set(),
   };
-  /** Changed files left out of the next commit; new changes start included. */
+  /** Changed files the user left out of the next commit; new changes start included. */
   readonly excluded = new Set<string>();
   // Bumped whenever earlier requests should be ignored once they return.
   private revision = 0;
@@ -30,17 +30,28 @@ export class Workspace {
   change(path: string) {
     return path ? this.snapshot.changes[path] : undefined;
   }
-  get selected() {
-    return Object.keys(this.snapshot.changes).filter(
-      (path) => !this.excluded.has(path),
+  /** Conflicts and nested repositories are changes that never go into a commit. */
+  committable(path: string) {
+    const status = this.change(path)?.status;
+    return !!status && status !== "U" && status !== "N";
+  }
+  get committablePaths() {
+    return Object.keys(this.snapshot.changes).filter((path) =>
+      this.committable(path),
     );
   }
+  get selected() {
+    return this.committablePaths.filter((path) => !this.excluded.has(path));
+  }
   readonly selection = {
-    has: (path: string) => !this.excluded.has(path),
+    allows: (path: string) => this.committable(path),
+    has: (path: string) => this.committable(path) && !this.excluded.has(path),
     set: (paths: string[], included: boolean) => {
-      for (const path of paths)
+      for (const path of paths) {
+        if (!this.committable(path)) continue;
         if (included) this.excluded.delete(path);
         else this.excluded.add(path);
+      }
     },
   };
 

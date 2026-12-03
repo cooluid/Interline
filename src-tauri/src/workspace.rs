@@ -1,3 +1,4 @@
+use crate::search_path;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
@@ -22,6 +23,10 @@ pub enum Status {
     Renamed,
     #[serde(rename = "U")]
     Conflicted,
+    /// An untracked folder that is a Git repository of its own. `git add` would record it as a
+    /// bare commit pointer (a gitlink without `.gitmodules`), so it is never committed.
+    #[serde(rename = "N")]
+    Nested,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -98,6 +103,8 @@ pub struct Document {
     pub exists: bool,
     pub binary: bool,
     pub too_large: bool,
+    /// The path is a folder, such as a submodule or a nested repository.
+    pub directory: bool,
 }
 
 pub struct Project {
@@ -125,8 +132,8 @@ pub fn io_error(action: &str) -> impl Fn(io::Error) -> String + '_ {
     }
 }
 
-/// GUI apps on macOS get a minimal PATH, and `/usr/bin/git` is only a stub that opens an
-/// installer prompt when the developer tools are missing, so look in the usual places first.
+/// `/usr/bin/git` on macOS is only a stub that opens an installer prompt when the developer
+/// tools are missing, so it is the last choice.
 fn git_program() -> Option<&'static Path> {
     static GIT: OnceLock<Option<PathBuf>> = OnceLock::new();
     GIT.get_or_init(find_git).as_deref()
@@ -134,13 +141,10 @@ fn git_program() -> Option<&'static Path> {
 
 fn find_git() -> Option<PathBuf> {
     let name = if cfg!(windows) { "git.exe" } else { "git" };
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).collect())
-        .unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(search_path::get()).collect();
     if cfg!(target_os = "macos") {
         let stub = Path::new("/usr/bin");
         dirs.retain(|dir| dir != stub);
-        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
         let developer_tools = Command::new("/usr/bin/xcode-select")
             .arg("-p")
             .output()
@@ -167,6 +171,7 @@ pub fn command(root: &Path) -> Result<Command, String> {
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
     command
+        .env("PATH", search_path::get())
         .env("LC_ALL", "C")
         // Git must never wait for input that the app cannot provide.
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -287,6 +292,18 @@ pub fn parse_status(raw: &[u8]) -> Snapshot {
         } else {
             None
         };
+        let path = String::from_utf8_lossy(&row[3..]).into_owned();
+        // With -uall, the only untracked entries listed as folders are nested repositories.
+        if xy == b"??" {
+            if let Some(folder) = path.strip_suffix('/') {
+                let change = Change {
+                    status: Status::Nested,
+                    old_path: None,
+                };
+                result.changes.insert(folder.to_owned(), change);
+                continue;
+            }
+        }
         let status = if xy.contains(&b'U') || xy == b"AA" || xy == b"DD" {
             Status::Conflicted
         } else if xy.contains(&b'D') {
@@ -298,10 +315,7 @@ pub fn parse_status(raw: &[u8]) -> Snapshot {
         } else {
             Status::Modified
         };
-        result.changes.insert(
-            String::from_utf8_lossy(&row[3..]).into_owned(),
-            Change { status, old_path },
-        );
+        result.changes.insert(path, Change { status, old_path });
     }
     result
 }
@@ -362,10 +376,14 @@ pub fn files(root: &Path, is_git: bool) -> Result<Vec<String>, String> {
                 "-z",
             ],
         )?;
+        // Nested repositories are listed as folders, with a trailing slash.
         return Ok(out
             .split(|&b| b == 0)
             .filter(|r| !r.is_empty())
-            .map(|r| String::from_utf8_lossy(r).into_owned())
+            .map(|r| {
+                let path = String::from_utf8_lossy(r);
+                path.strip_suffix('/').unwrap_or(&path).to_owned()
+            })
             .collect());
     }
     let mut paths = Vec::new();
@@ -430,6 +448,7 @@ fn decode(bytes: Vec<u8>) -> Option<String> {
 
 enum Contents {
     Missing,
+    Directory,
     TooLarge,
     Bytes(Vec<u8>),
 }
@@ -437,6 +456,7 @@ enum Contents {
 fn read_work_tree(target: &Path) -> Result<Contents, String> {
     let missing = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
     let size = match fs::metadata(target) {
+        Ok(meta) if meta.is_dir() => return Ok(Contents::Directory),
         Ok(meta) => meta.len(),
         Err(e) if missing(&e) => return Ok(Contents::Missing),
         Err(e) => return Err(io_error("无法读取文件")(e)),
@@ -478,19 +498,25 @@ pub fn document(root: &Path, path: &str, base_path: Option<&str>) -> Result<Docu
         exists: true,
         binary: false,
         too_large: false,
+        directory: false,
     };
     match read_work_tree(&target)? {
         Contents::Missing => doc.exists = false,
+        Contents::Directory => doc.directory = true,
         Contents::TooLarge => doc.too_large = true,
         Contents::Bytes(bytes) => {
             doc.text = decode(bytes);
             doc.binary = doc.text.is_none();
         }
     }
+    // A submodule's or nested repository's own contents are not shown.
+    if doc.directory {
+        return Ok(doc);
+    }
     if let Some(old) = base_path {
         local_path(root, old)?;
         match read_head(root, old)? {
-            Contents::Missing => {}
+            Contents::Missing | Contents::Directory => {}
             Contents::TooLarge => doc.too_large = true,
             Contents::Bytes(bytes) => {
                 doc.base = decode(bytes);
@@ -592,6 +618,37 @@ mod tests {
                 ("staged.txt", Status::Added, None),
             ]
         );
+    }
+
+    #[test]
+    fn marks_nested_repositories() {
+        let snapshot = parse_status(b"## main\0?? inner/\0?? notes.txt\0 M sub\0");
+        assert_eq!(
+            changes(&snapshot),
+            vec![
+                ("inner", Status::Nested, None),
+                ("notes.txt", Status::Added, None),
+                ("sub", Status::Modified, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn lists_nested_repositories_without_a_trailing_slash() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let run = |at: &Path, args: &[&str]| assert!(checked_git(at, args).is_ok(), "{args:?}");
+        run(&root, &["init", "-q"]);
+        fs::write(root.join("a.txt"), "a\n").unwrap();
+        fs::create_dir(root.join("inner")).unwrap();
+        run(&root.join("inner"), &["init", "-q"]);
+        fs::write(root.join("inner/x.txt"), "x\n").unwrap();
+        run(&root.join("inner"), &["add", "x.txt"]);
+        let mut listed = files(&root, true).unwrap();
+        listed.sort();
+        assert_eq!(listed, ["a.txt", "inner"]);
+        let doc = document(&root, "inner", Some("inner")).unwrap();
+        assert!(doc.directory && doc.exists && doc.text.is_none() && doc.base.is_none());
     }
 
     #[test]

@@ -266,8 +266,10 @@ fn expand(snapshot: &workspace::Snapshot, selected: &[String]) -> Result<Vec<Str
         let Some(change) = snapshot.changes.get(path) else {
             continue;
         };
-        if change.status == Status::Conflicted {
-            return Err(format!("“{path}”有未解决的冲突，请在终端处理"));
+        match change.status {
+            Status::Conflicted => return Err(format!("“{path}”有未解决的冲突，请在终端处理")),
+            Status::Nested => return Err(format!("“{path}”是另一个 Git 仓库，请在终端处理")),
+            _ => {}
         }
         for candidate in std::iter::once(path).chain(
             change
@@ -393,8 +395,10 @@ impl SelectedIndex {
     }
 }
 
-/// Isolate the selected working-tree contents from any unrelated staged changes.
-pub fn commit(repo: &Repo, selected: &[String], message: &str) -> Result<(), String> {
+/// Commits the work-tree state of the selected files and nothing else. Other staged
+/// changes stay staged, like `git commit --only`. Returns a warning when the commit was
+/// made but the user's index could not be brought in line with it.
+pub fn commit(repo: &Repo, selected: &[String], message: &str) -> Result<Option<String>, String> {
     let message = message.trim();
     if message.is_empty() {
         return Err("请填写提交信息".into());
@@ -410,9 +414,39 @@ pub fn commit(repo: &Repo, selected: &[String], message: &str) -> Result<(), Str
         return Err("选中的文件与上次提交相同，没有可提交的内容".into());
     }
     repo.check("提交", &["commit", "-q", "-m", message], None, env)?;
+    // The commit exists now, so report what follows as a warning, not as a failed commit.
+    Ok(sync_index(repo.root, &prepared.paths).err().map(|reason| {
+        format!(
+            "提交已完成，但{reason}。这些文件在暂存区里仍是提交前的内容，\
+             可以在终端对它们运行 git reset -q -- <文件>，让暂存区与新提交一致。"
+        )
+    }))
+}
+
+/// Brings the user's index in line with the new commit for exactly these paths. It cannot be
+/// cancelled, and it waits briefly for another Git process (an editor, say) to release the
+/// index lock.
+fn sync_index(root: &Path, paths: &[String]) -> Result<(), String> {
+    const ATTEMPTS: u32 = 5;
+    let cancel = AtomicBool::new(false);
+    let repo = Repo::new(root, &cancel);
     let reset = [&["--literal-pathspecs", "reset", "-q"][..], &FROM_STDIN].concat();
-    repo.check("更新暂存区", &reset, Some(pathspec(&prepared.paths)), &[])?;
-    Ok(())
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let out = repo.run(&reset, Some(pathspec(paths)), &[])?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let locked = String::from_utf8_lossy(&out.stderr).contains("index.lock");
+        if !locked {
+            return Err(explain("更新暂存区", &out));
+        }
+        if attempt == ATTEMPTS {
+            return Err("暂存区被其他 Git 程序占用（.git/index.lock）".into());
+        }
+        thread::sleep(Duration::from_millis(150) * attempt);
+    }
 }
 
 pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String> {
@@ -748,10 +782,10 @@ mod tests {
         write(&f.root, "new.txt", "n\n");
         write(&f.root, "staged.txt", "s2\n");
         git(&f.root, &["add", "staged.txt"]);
-        with_repo(&f.root, |r| {
+        let warning = with_repo(&f.root, |r| {
             commit(r, &paths(&["a.txt", "new.txt"]), "  Pick two\n")
-        })
-        .unwrap();
+        });
+        assert_eq!(warning, Ok(None));
         assert_eq!(committed(&f.root), "M\ta.txt\nA\tnew.txt");
         assert_eq!(git(&f.root, &["log", "-1", "--format=%s"]), "Pick two");
         assert_eq!(status(&f.root), "M b.txt\nM  staged.txt");
@@ -803,6 +837,66 @@ mod tests {
         assert_eq!(attempt(&["../a.txt"], "x"), "文件路径无效");
         fs::write(f.root.join(".git/MERGE_HEAD"), "0000\n").unwrap();
         assert!(attempt(&["a.txt"], "x").contains("正在合并"));
+    }
+
+    /// Adds `inner`, an untracked folder that is a repository with a commit of its own.
+    fn nest_repository(root: &Path) {
+        let inner = root.join("inner");
+        fs::create_dir(&inner).unwrap();
+        git(&inner, &["init", "-q"]);
+        configure(&inner);
+        change_and_commit(&inner, "x.txt", "x\n");
+    }
+
+    #[test]
+    fn never_commits_a_nested_repository() {
+        let f = repository(&[("a.txt", "a\n")]);
+        nest_repository(&f.root);
+        write(&f.root, "a.txt", "a2\n");
+        let snapshot = workspace::snapshot(&f.root, true).unwrap();
+        assert_eq!(snapshot.changes["inner"].status, Status::Nested);
+        let error = with_repo(&f.root, |r| commit(r, &paths(&["a.txt", "inner"]), "x"));
+        assert!(error.unwrap_err().contains("另一个 Git 仓库"));
+        assert_eq!(git(&f.root, &["log", "-1", "--format=%s"]), "initial");
+
+        with_repo(&f.root, |r| commit(r, &paths(&["a.txt"]), "Only a")).unwrap();
+        assert_eq!(committed(&f.root), "M\ta.txt");
+        assert_eq!(status(&f.root), "?? inner/");
+        let error = with_repo(&f.root, |r| discard(r, "inner", &|_: &Path| Ok(())));
+        assert!(error.unwrap_err().contains("另一个 Git 仓库"));
+    }
+
+    #[test]
+    fn warns_when_the_index_stays_locked_after_committing() {
+        let f = repository(&[("a.txt", "a\n")]);
+        write(&f.root, "a.txt", "a2\n");
+        // Another Git process holds the user's index; the commit itself uses its own index.
+        fs::write(f.root.join(".git/index.lock"), "").unwrap();
+        let warning = with_repo(&f.root, |r| commit(r, &paths(&["a.txt"]), "Locked"))
+            .unwrap()
+            .expect("a warning about the index");
+        assert!(
+            warning.starts_with("提交已完成，但暂存区被其他 Git 程序占用"),
+            "{warning}"
+        );
+        assert!(warning.contains("git reset -q --"), "{warning}");
+        assert_eq!(git(&f.root, &["log", "-1", "--format=%s"]), "Locked");
+    }
+
+    #[test]
+    fn waits_for_the_index_lock_after_committing() {
+        let f = repository(&[("a.txt", "a\n")]);
+        write(&f.root, "a.txt", "a2\n");
+        let lock = f.root.join(".git/index.lock");
+        fs::write(&lock, "").unwrap();
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(250));
+            fs::remove_file(lock).unwrap();
+        });
+        let warning = with_repo(&f.root, |r| commit(r, &paths(&["a.txt"]), "Waited"));
+        release.join().unwrap();
+        assert_eq!(warning, Ok(None));
+        assert_eq!(status(&f.root), "");
     }
 
     #[cfg(unix)]
