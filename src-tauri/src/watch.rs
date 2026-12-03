@@ -1,7 +1,9 @@
 use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashSet;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -11,6 +13,10 @@ const QUIET: Duration = Duration::from_millis(100);
 /// A steady stream of events still produces a report at least this often.
 const LONGEST_BATCH: Duration = Duration::from_millis(500);
 const SKIPPED: [&str; 3] = ["node_modules", "target", ".svn"];
+/// Batches touching more paths than this are reported without asking Git about them.
+const MOST_CHECKED: usize = 5000;
+/// Folders of one batch that are checked for tracked files; more are reported unchecked.
+const MOST_SPECS: usize = 500;
 
 /// Whether a change at this project-relative path can affect what the interface shows.
 pub fn relevant(relative: &Path) -> bool {
@@ -41,9 +47,12 @@ struct State {
 impl ProjectWatcher {
     /// `per_directory` avoids watching ignored trees such as `node_modules`, which matters where
     /// every watched directory costs a kernel watch (inotify on Linux).
+    /// In a Git repository (`git`), changes only to paths Git ignores, such as a build's
+    /// output, are not reported.
     pub fn start(
         root: PathBuf,
         per_directory: bool,
+        git: bool,
         on_change: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
         let (sender, events) = mpsc::channel();
@@ -65,7 +74,7 @@ impl ProjectWatcher {
         // The thread only holds a weak reference: dropping the watcher closes the channel and
         // ends the thread.
         let weak = Arc::downgrade(&state);
-        std::thread::spawn(move || deliver(events, weak, root, on_change));
+        std::thread::spawn(move || deliver(events, weak, root, git, on_change));
         Ok(Self { _state: state })
     }
 }
@@ -81,15 +90,17 @@ fn deliver(
     events: Receiver<notify::Result<Event>>,
     state: Weak<Mutex<State>>,
     root: PathBuf,
+    git: bool,
     on_change: impl Fn(),
 ) {
     while let Ok(first) = events.recv() {
         let started = Instant::now();
-        let mut changed = handle(first, &state, &root);
+        let mut batch = Batch::default();
+        batch.add(handle(first, &state, &root));
         loop {
             let left = LONGEST_BATCH.saturating_sub(started.elapsed());
             match events.recv_timeout(QUIET.min(left)) {
-                Ok(next) => changed |= handle(next, &state, &root),
+                Ok(next) => batch.add(handle(next, &state, &root)),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -97,20 +108,161 @@ fn deliver(
                 break;
             }
         }
-        if changed {
+        let report =
+            batch.always || (!batch.paths.is_empty() && !(git && all_ignored(&root, &batch.paths)));
+        if report {
             on_change();
         }
     }
 }
 
-/// Returns whether the event is worth reporting, and keeps per-directory watches up to date.
-fn handle(event: notify::Result<Event>, state: &Weak<Mutex<State>>, root: &Path) -> bool {
+/// What one event means for the interface.
+enum Relevance {
+    None,
+    /// Report it: Git's own state changed, or events were lost.
+    Always,
+    /// Paths in the work tree, relative to the root: reported unless Git ignores them all.
+    Paths(Vec<PathBuf>),
+}
+
+#[derive(Default)]
+struct Batch {
+    always: bool,
+    paths: HashSet<PathBuf>,
+}
+
+impl Batch {
+    fn add(&mut self, relevance: Relevance) {
+        match relevance {
+            Relevance::None => {}
+            Relevance::Always => self.always = true,
+            Relevance::Paths(paths) => self.paths.extend(paths),
+        }
+    }
+}
+
+/// Whether Git ignores every one of `paths`. Tracked files never count as ignored, whatever
+/// the rules say, so their changes are still reported. Any doubt reports the change.
+///
+/// `git check-ignore` alone looks each path up in the index, which takes about a
+/// millisecond a path in a repository of tens of thousands of files. So the rules are checked
+/// without the index, and only when they ignore everything does one `git ls-files` over the
+/// paths' folders make sure none of them is tracked.
+fn all_ignored(root: &Path, paths: &HashSet<PathBuf>) -> bool {
+    if paths.len() > MOST_CHECKED {
+        return false;
+    }
+    let mut names = Vec::with_capacity(paths.len());
+    for path in paths {
+        let Some(name) = path.to_str() else {
+            return false;
+        };
+        names.push((name.replace('\\', "/"), root.join(path).is_dir()));
+    }
+    let mut input = Vec::new();
+    for (name, folder) in &names {
+        input.extend_from_slice(name.as_bytes());
+        // A folder's rules, such as `dist/`, only match it as a folder.
+        if *folder {
+            input.push(b'/');
+        }
+        input.push(0);
+    }
+    let Some(ignored) = git_with_input(
+        root,
+        &["check-ignore", "--no-index", "--stdin", "-z"],
+        input,
+    ) else {
+        return false;
+    };
+    if ignored
+        .split(|&b| b == 0)
+        .filter(|name| !name.is_empty())
+        .count()
+        != names.len()
+    {
+        return false;
+    }
+    // The folders holding the paths, or the paths themselves at the top of the project.
+    let mut specs: Vec<&str> = names
+        .iter()
+        .map(|(name, folder)| match name.rsplit_once('/') {
+            Some((parent, _)) if !*folder => parent,
+            _ => name.as_str(),
+        })
+        .collect();
+    specs.sort_unstable();
+    specs.dedup();
+    if specs.len() > MOST_SPECS {
+        return false;
+    }
+    let Ok(mut command) = crate::workspace::command(root) else {
+        return false;
+    };
+    let Ok(out) = command
+        .args(["--literal-pathspecs", "ls-files", "-z", "--cached", "--"])
+        .args(&specs)
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let tracked: Vec<&[u8]> = out
+        .stdout
+        .split(|&b| b == 0)
+        .filter(|name| !name.is_empty())
+        .collect();
+    !names.iter().any(|(name, folder)| {
+        tracked.iter().any(|entry| {
+            *entry == name.as_bytes()
+                || (*folder
+                    && entry.len() > name.len()
+                    && entry.starts_with(name.as_bytes())
+                    && entry[name.len()] == b'/')
+        })
+    })
+}
+
+/// Runs Git with `input` on its standard input; its output, or None if it failed. Exit code
+/// 1 counts as success: `check-ignore` uses it for "nothing matched".
+fn git_with_input(root: &Path, args: &[&str], input: Vec<u8>) -> Option<Vec<u8>> {
+    let mut child = crate::workspace::command(root)
+        .ok()?
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    // Written from another thread: Git answers as it reads, and a full output pipe would
+    // otherwise stop it reading.
+    let writer = child.stdin.take().map(|mut stdin| {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        })
+    });
+    let mut output = Vec::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_end(&mut output);
+    }
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
+    let status = child.wait().ok()?;
+    matches!(status.code(), Some(0 | 1)).then_some(output)
+}
+
+/// Says what an event means, and keeps per-directory watches up to date.
+fn handle(event: notify::Result<Event>, state: &Weak<Mutex<State>>, root: &Path) -> Relevance {
     let Ok(event) = event else {
         // Lost or failed events leave the view possibly stale, so refresh it.
-        return true;
+        return Relevance::Always;
     };
     if matches!(event.kind, EventKind::Access(_)) {
-        return false;
+        return Relevance::None;
     }
     let structural = event.need_rescan()
         || matches!(
@@ -134,12 +286,24 @@ fn handle(event: notify::Result<Event>, state: &Weak<Mutex<State>>, root: &Path)
             }
         }
     }
-    event.need_rescan()
-        || event
-            .paths
-            .iter()
-            .filter_map(|p| p.strip_prefix(root).ok())
-            .any(relevant)
+    if event.need_rescan() {
+        return Relevance::Always;
+    }
+    let mut paths = Vec::new();
+    for relative in event.paths.iter().filter_map(|p| p.strip_prefix(root).ok()) {
+        if !relevant(relative) {
+            continue;
+        }
+        if relative.starts_with(".git") || relative.as_os_str().is_empty() {
+            return Relevance::Always;
+        }
+        paths.push(relative.to_owned());
+    }
+    if paths.is_empty() {
+        Relevance::None
+    } else {
+        Relevance::Paths(paths)
+    }
 }
 
 impl State {
@@ -308,8 +472,12 @@ mod tests {
     }
 
     fn start(root: &Path, per_directory: bool) -> (ProjectWatcher, Receiver<()>) {
+        start_in(root, per_directory, false)
+    }
+
+    fn start_in(root: &Path, per_directory: bool, git: bool) -> (ProjectWatcher, Receiver<()>) {
         let (sender, changes): (Sender<()>, _) = mpsc::channel();
-        let watcher = ProjectWatcher::start(root.to_owned(), per_directory, move || {
+        let watcher = ProjectWatcher::start(root.to_owned(), per_directory, git, move || {
             let _ = sender.send(());
         })
         .unwrap();
@@ -343,6 +511,51 @@ mod tests {
     #[test]
     fn reports_changes_with_per_directory_watches() {
         reports_changes(true);
+    }
+
+    #[test]
+    fn skips_changes_git_ignores_but_not_to_tracked_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let git = |args: &[&str]| {
+            let out = crate::workspace::command(&root)
+                .unwrap()
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("dist")).unwrap();
+        fs::create_dir_all(root.join("build")).unwrap();
+        fs::write(root.join(".gitignore"), "dist/\nbuild/\n*.log\n").unwrap();
+        fs::write(root.join("src/a.txt"), "a").unwrap();
+        fs::write(root.join("dist/keep.js"), "kept").unwrap();
+        git(&["add", "-A"]);
+        // Tracked although the rules ignore it.
+        git(&["add", "-f", "dist/keep.js"]);
+
+        let set = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<HashSet<_>>();
+        assert!(all_ignored(&root, &set(&["dist/out.js", "debug.log"])));
+        // An ignored folder counts as ignored, unless it holds tracked files, as `dist` does.
+        assert!(all_ignored(&root, &set(&["build"])));
+        assert!(!all_ignored(&root, &set(&["dist"])));
+        assert!(!all_ignored(&root, &set(&["dist/out.js", "src/a.txt"])));
+        assert!(!all_ignored(&root, &set(&["dist/keep.js"])));
+
+        let (watcher, changes) = start_in(&root, false, true);
+        fs::write(root.join("dist/out.js"), "built").unwrap();
+        fs::write(root.join("debug.log"), "log").unwrap();
+        assert!(
+            changes.recv_timeout(Duration::from_millis(800)).is_err(),
+            "a change to ignored files was reported"
+        );
+        fs::write(root.join("dist/keep.js"), "changed").unwrap();
+        wait_for(&changes, "editing a tracked file in an ignored folder");
+        fs::write(root.join("src/a.txt"), "b").unwrap();
+        wait_for(&changes, "editing a file");
+        drop(watcher);
     }
 
     #[test]

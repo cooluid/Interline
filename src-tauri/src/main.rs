@@ -289,8 +289,9 @@ async fn open_project(
     let label = window.label().to_owned();
     let app = window.app_handle().clone();
     let watched = project.root.clone();
+    let git = project.git;
     let watcher = blocking(move || {
-        watch::ProjectWatcher::start(watched.clone(), cfg!(target_os = "linux"), move || {
+        watch::ProjectWatcher::start(watched.clone(), cfg!(target_os = "linux"), git, move || {
             let target = EventTarget::webview_window(label.as_str());
             let _ = app.emit_to(target, "workspace-changed", &watched);
         })
@@ -387,12 +388,21 @@ async fn read_document(
     path: String,
     base_path: Option<String>,
     encoding: Option<String>,
+    known: Option<String>,
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<workspace::Document, String> {
     let (dir, _) = state.current(window.label(), &root)?;
-    blocking(move || workspace::document(&dir, &path, base_path.as_deref(), encoding.as_deref()))
-        .await
+    blocking(move || {
+        workspace::document(
+            &dir,
+            &path,
+            base_path.as_deref(),
+            encoding.as_deref(),
+            known.as_deref(),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -711,7 +721,7 @@ mod tests {
     use super::*;
 
     fn open(session: &Session, label: &str, root: &Path) {
-        let watcher = watch::ProjectWatcher::start(root.to_path_buf(), true, || {}).unwrap();
+        let watcher = watch::ProjectWatcher::start(root.to_path_buf(), true, false, || {}).unwrap();
         *session.window(label).unwrap().project.lock().unwrap() = Some(OpenProject {
             root: root.to_path_buf(),
             git: false,

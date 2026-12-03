@@ -41,6 +41,10 @@ export interface FileData {
   /** Sizes in bytes on disk and as committed, where there are such copies. */
   size?: number | null;
   baseSize?: number | null;
+  /** Changes whenever the file or its committed copy does. */
+  stamp?: string;
+  /** The stamp passed in still holds: nothing else in this result is meaningful. */
+  unchanged?: boolean;
 }
 /** How a file's text is stored on disk. */
 export interface Stored {
@@ -156,7 +160,15 @@ export const api = {
     path: string,
     basePath: string | null,
     encoding: string | null,
-  ) => invoke<FileData>("read_document", { root, path, basePath, encoding }),
+    known: string | null = null,
+  ) =>
+    invoke<FileData>("read_document", {
+      root,
+      path,
+      basePath,
+      encoding,
+      known,
+    }),
   /** Both copies of a picture, unless their stamp is still `known`. */
   readImages: (
     root: string,

@@ -120,9 +120,20 @@ export class DocumentSession {
       : null;
   }
 
-  private read(path: string, encoding = this.encoding) {
+  /** Reads the file and its committed copy; with `known`, only if either changed since. */
+  private read(
+    path: string,
+    encoding = this.encoding,
+    known: string | null = null,
+  ) {
     const project = this.workspace.project!;
-    return api.readDocument(project.root, path, this.basePath(path), encoding);
+    return api.readDocument(
+      project.root,
+      path,
+      this.basePath(path),
+      encoding,
+      known,
+    );
   }
 
   private readImages(path: string, known: string | null) {
@@ -227,7 +238,13 @@ export class DocumentSession {
       await this.refreshImages(isCurrent, this.images.stamp);
       return;
     }
-    const data = await this.read(path);
+    // Refreshes come often (a file event, the window coming back): an unchanged file is
+    // not read again. Dropping a draft needs the disk copy, read or not.
+    const data = await this.read(
+      path,
+      this.encoding,
+      dropDraft ? null : (this.file.stamp ?? null),
+    );
     if (
       !isCurrent() ||
       path !== this.path ||
@@ -236,6 +253,7 @@ export class DocumentSession {
       this.saving
     )
       return;
+    if (data.unchanged) return;
     if (this.dirty && !dropDraft) {
       // Keep the draft. Only a new Git base is taken over; a changed disk text is a conflict.
       this.conflicted =

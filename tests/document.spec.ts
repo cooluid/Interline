@@ -44,6 +44,27 @@ test("没有编辑时，磁盘改动直接载入", async ({ page }) => {
   await expect(page.locator("#status")).toHaveText("已保存");
 });
 
+test("刷新时文件没变就不再重新读取", async ({ page }) => {
+  await openFile(page, "example.txt");
+  const reads = () => page.evaluate(() => window.fixture.documentReads());
+  await expect(page.locator(".cm-line").first()).toHaveText("Line 1");
+  // Opening the project refreshes a few times; count from when that has settled.
+  await page.waitForTimeout(400);
+  const before = await reads();
+  // A file event elsewhere, or the window coming back: the open file is unchanged.
+  await page.evaluate(() => window.fixture.changed());
+  await expect
+    .poll(async () => (await reads()).unchanged)
+    .toBeGreaterThan(before.unchanged);
+  expect((await reads()).full).toBe(before.full);
+  await page.evaluate(async () => {
+    window.fixture.setDisk("example.txt", "Edited elsewhere\n");
+    await window.fixture.changed();
+  });
+  await expect(page.locator(".cm-line").first()).toHaveText("Edited elsewhere");
+  expect((await reads()).full).toBe(before.full + 1);
+});
+
 test("有草稿时磁盘被改：保留草稿、提示冲突，确认后才重新载入", async ({
   page,
 }) => {

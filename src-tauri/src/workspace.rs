@@ -125,6 +125,10 @@ pub struct Document {
     /// Sizes in bytes of the work tree copy and the committed copy, where there are such.
     pub size: Option<u64>,
     pub base_size: Option<u64>,
+    /// Changes whenever either copy does; empty where that cannot be told cheaply.
+    pub stamp: String,
+    /// The stamp matched the caller's: the copies are left out, as nothing changed.
+    pub unchanged: bool,
 }
 
 /// How a file's text is stored on disk.
@@ -778,33 +782,7 @@ pub fn images(
     known: Option<&str>,
 ) -> Result<Images, String> {
     let target = local_path(root, path)?;
-    let disk = match fs::metadata(&target) {
-        Ok(meta) if meta.is_file() => {
-            let modified = meta
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |since| since.as_nanos());
-            format!("{}:{modified}", meta.len())
-        }
-        _ => "-".to_owned(),
-    };
-    let committed = match base_path {
-        Some(old) => {
-            local_path(root, old)?;
-            let out = git(
-                root,
-                &["rev-parse", "--verify", "--quiet", &format!("HEAD:{old}")],
-            )?;
-            if out.status.success() {
-                String::from_utf8_lossy(&out.stdout).trim().to_owned()
-            } else {
-                "-".to_owned()
-            }
-        }
-        None => "-".to_owned(),
-    };
-    let stamp = format!("{disk}|{committed}");
+    let stamp = copies_stamp(root, &target, base_path)?;
     if known == Some(stamp.as_str()) {
         return Ok(Images {
             stamp,
@@ -815,7 +793,7 @@ pub fn images(
     }
     let current = image_copy(read_work_tree(&target, MAX_IMAGE_BYTES)?);
     let base = match base_path {
-        Some(old) if committed != "-" => image_copy(read_head(root, old, MAX_IMAGE_BYTES)?),
+        Some(old) if !stamp.ends_with("|-") => image_copy(read_head(root, old, MAX_IMAGE_BYTES)?),
         _ => None,
     };
     Ok(Images {
@@ -833,9 +811,21 @@ pub fn document(
     path: &str,
     base_path: Option<&str>,
     encoding: Option<&str>,
+    known: Option<&str>,
 ) -> Result<Document, String> {
     let target = local_path(root, path)?;
     let chosen = encoding.map(text::named).transpose()?;
+    let stamp = format!(
+        "{}|{}",
+        copies_stamp(root, &target, base_path)?,
+        encoding.unwrap_or("")
+    );
+    if known == Some(stamp.as_str()) {
+        let mut doc = decode_copies(Contents::Missing, None, None)?;
+        doc.stamp = stamp;
+        doc.unchanged = true;
+        return Ok(doc);
+    }
     let current = read_work_tree(&target, MAX_TEXT_BYTES)?;
     // A submodule's or nested repository's own contents are not shown.
     let base = match base_path {
@@ -845,7 +835,42 @@ pub fn document(
         }
         _ => None,
     };
-    decode_copies(current, base, chosen)
+    let mut doc = decode_copies(current, base, chosen)?;
+    doc.stamp = stamp;
+    Ok(doc)
+}
+
+/// What tells whether a file or its committed copy changed, without reading either: the
+/// file's size and modification time, and the committed copy's object id.
+fn copies_stamp(root: &Path, target: &Path, base_path: Option<&str>) -> Result<String, String> {
+    let disk = match fs::metadata(target) {
+        Ok(meta) if meta.is_file() => {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |since| since.as_nanos());
+            format!("{}:{modified}", meta.len())
+        }
+        Ok(meta) if meta.is_dir() => "dir".to_owned(),
+        _ => "-".to_owned(),
+    };
+    let committed = match base_path {
+        Some(old) => {
+            local_path(root, old)?;
+            let out = git(
+                root,
+                &["rev-parse", "--verify", "--quiet", &format!("HEAD:{old}")],
+            )?;
+            if out.status.success() {
+                String::from_utf8_lossy(&out.stdout).trim().to_owned()
+            } else {
+                "-".to_owned()
+            }
+        }
+        None => "-".to_owned(),
+    };
+    Ok(format!("{disk}|{committed}"))
 }
 
 /// Decodes a file's current copy and, when given, the copy it is compared with. `chosen`
@@ -866,6 +891,8 @@ pub(crate) fn decode_copies(
         bom: false,
         size: None,
         base_size: None,
+        stamp: String::new(),
+        unchanged: false,
     };
     let mut found = None;
     match current {
@@ -1066,7 +1093,7 @@ mod tests {
         let mut listed = files(&root, true).unwrap().paths;
         listed.sort();
         assert_eq!(listed, ["a.txt", "inner"]);
-        let doc = document(&root, "inner", Some("inner"), None).unwrap();
+        let doc = document(&root, "inner", Some("inner"), None, None).unwrap();
         assert!(doc.directory && doc.exists && doc.text.is_none() && doc.base.is_none());
     }
 
@@ -1171,7 +1198,7 @@ mod tests {
     fn detects_binary_content() {
         let (_dir, root) = temp_root();
         fs::write(root.join("data.bin"), b"PNG\0\x01\x02").unwrap();
-        let doc = document(&root, "data.bin", None, None).unwrap();
+        let doc = document(&root, "data.bin", None, None, None).unwrap();
         assert!(doc.binary && doc.text.is_none() && doc.encoding.is_none());
     }
 
@@ -1186,7 +1213,7 @@ mod tests {
             bom: false,
         };
         fs::write(&file, encoding_rs::GBK.encode(GBK_TEXT).0).unwrap();
-        let doc = document(&root, "legacy.txt", None, None).unwrap();
+        let doc = document(&root, "legacy.txt", None, None, None).unwrap();
         assert_eq!(doc.text.as_deref(), Some(GBK_TEXT));
         assert_eq!((doc.encoding.as_deref(), doc.bom), (Some("GBK"), false));
 
@@ -1211,7 +1238,7 @@ mod tests {
         let mut bytes = vec![0xFF, 0xFE];
         bytes.extend("a\n中".encode_utf16().flat_map(u16::to_le_bytes));
         fs::write(&file, &bytes).unwrap();
-        let doc = document(&root, "marked.txt", None, None).unwrap();
+        let doc = document(&root, "marked.txt", None, None, None).unwrap();
         assert_eq!(doc.text.as_deref(), Some("a\n中"));
         assert_eq!((doc.encoding.as_deref(), doc.bom), (Some("UTF-16LE"), true));
         let stored = Stored {
@@ -1229,13 +1256,17 @@ mod tests {
         let (_dir, root) = temp_root();
         let unmarked: Vec<u8> = "plain".encode_utf16().flat_map(u16::to_le_bytes).collect();
         fs::write(root.join("wide.txt"), unmarked).unwrap();
-        assert!(document(&root, "wide.txt", None, None).unwrap().binary);
-        let doc = document(&root, "wide.txt", None, Some("UTF-16LE")).unwrap();
+        assert!(
+            document(&root, "wide.txt", None, None, None)
+                .unwrap()
+                .binary
+        );
+        let doc = document(&root, "wide.txt", None, Some("UTF-16LE"), None).unwrap();
         assert_eq!(doc.text.as_deref(), Some("plain"));
         fs::write(root.join("legacy.txt"), encoding_rs::GBK.encode(GBK_TEXT).0).unwrap();
-        let error = document(&root, "legacy.txt", None, Some("UTF-8")).unwrap_err();
+        let error = document(&root, "legacy.txt", None, Some("UTF-8"), None).unwrap_err();
         assert!(error.contains("UTF-8"), "{error}");
-        assert!(document(&root, "legacy.txt", None, Some("nonsense")).is_err());
+        assert!(document(&root, "legacy.txt", None, Some("nonsense"), None).is_err());
     }
 
     #[test]
@@ -1258,7 +1289,7 @@ mod tests {
             "gbk",
         ]);
         fs::write(root.join("note.txt"), encoding_rs::GBK.encode(GBK_TEXT).0).unwrap();
-        let doc = document(&root, "note.txt", Some("note.txt"), None).unwrap();
+        let doc = document(&root, "note.txt", Some("note.txt"), None, None).unwrap();
         assert_eq!(doc.encoding.as_deref(), Some("GBK"));
         assert_eq!(doc.base.as_deref(), Some("中文\n"));
         assert!(!doc.binary);
@@ -1407,18 +1438,18 @@ mod tests {
             "first",
         ]);
         fs::write(root.join("data.bin"), [0u8, 1, 2, 3, 4, 5]).unwrap();
-        let doc = document(&root, "data.bin", Some("data.bin"), None).unwrap();
+        let doc = document(&root, "data.bin", Some("data.bin"), None, None).unwrap();
         assert!(doc.binary);
         assert_eq!((doc.size, doc.base_size), (Some(6), Some(4)));
         let huge = fs::File::create(root.join("huge.log")).unwrap();
         huge.set_len(MAX_TEXT_BYTES + 1).unwrap();
-        let large = document(&root, "huge.log", None, None).unwrap();
+        let large = document(&root, "huge.log", None, None, None).unwrap();
         assert_eq!(
             (large.size, large.base_size),
             (Some(MAX_TEXT_BYTES + 1), None)
         );
         fs::remove_file(root.join("data.bin")).unwrap();
-        let gone = document(&root, "data.bin", Some("data.bin"), None).unwrap();
+        let gone = document(&root, "data.bin", Some("data.bin"), None, None).unwrap();
         assert_eq!(
             (gone.exists, gone.size, gone.base_size),
             (false, None, Some(4))
@@ -1426,14 +1457,61 @@ mod tests {
     }
 
     #[test]
+    fn skips_documents_whose_copies_have_not_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "{args:?}");
+        let commit = || {
+            run(&["add", "-A"]);
+            run(&[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "c",
+            ]);
+        };
+        run(&["init", "-q"]);
+        fs::write(root.join("a.txt"), "one\n").unwrap();
+        commit();
+        fs::write(root.join("a.txt"), "two\n").unwrap();
+        let first = document(&root, "a.txt", Some("a.txt"), None, None).unwrap();
+        assert!(!first.unchanged && first.text.as_deref() == Some("two\n"));
+        let again = document(&root, "a.txt", Some("a.txt"), None, Some(&first.stamp)).unwrap();
+        assert!(again.unchanged && again.text.is_none());
+
+        // A new size on disk, or a new committed copy, reads the file again.
+        fs::write(root.join("a.txt"), "three\n").unwrap();
+        let edited = document(&root, "a.txt", Some("a.txt"), None, Some(&first.stamp)).unwrap();
+        assert!(!edited.unchanged && edited.text.as_deref() == Some("three\n"));
+        commit();
+        let committed = document(&root, "a.txt", Some("a.txt"), None, Some(&edited.stamp)).unwrap();
+        assert!(!committed.unchanged && committed.base.as_deref() == Some("three\n"));
+        // So does another encoding.
+        let other = document(
+            &root,
+            "a.txt",
+            Some("a.txt"),
+            Some("windows-1252"),
+            Some(&committed.stamp),
+        )
+        .unwrap();
+        assert!(!other.unchanged);
+    }
+
+    #[test]
     fn reads_text_and_reports_missing_files() {
         let dir = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(dir.path()).unwrap();
         fs::write(root.join("a.txt"), "hello\r\n").unwrap();
-        let doc = document(&root, "a.txt", None, None).unwrap();
+        let doc = document(&root, "a.txt", None, None, None).unwrap();
         assert_eq!(doc.text.as_deref(), Some("hello\r\n"));
         assert!(doc.exists && !doc.binary && !doc.too_large);
-        let missing = document(&root, "missing.txt", None, None).unwrap();
+        let missing = document(&root, "missing.txt", None, None, None).unwrap();
         assert!(!missing.exists && missing.text.is_none());
     }
 
@@ -1443,7 +1521,7 @@ mod tests {
         let root = fs::canonicalize(dir.path()).unwrap();
         let file = fs::File::create(root.join("huge.log")).unwrap();
         file.set_len(MAX_TEXT_BYTES + 1).unwrap();
-        let doc = document(&root, "huge.log", None, None).unwrap();
+        let doc = document(&root, "huge.log", None, None, None).unwrap();
         assert!(doc.exists && doc.too_large && !doc.binary);
         assert!(doc.text.is_none());
     }

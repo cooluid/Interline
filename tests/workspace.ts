@@ -186,6 +186,8 @@ const binaries = new Map<
   string,
   { size: number | null; baseSize: number | null }
 >();
+/** How often the open file was read in full, and how often found unchanged. */
+const documentReads = { full: 0, unchanged: 0 };
 /** How often pictures were read in full, and how often found unchanged. */
 const pictureReads = { full: 0, unchanged: 0 };
 
@@ -244,6 +246,7 @@ const fixture = {
     base: ImageCopy | null = null,
   ) => void pictures.set(path, { current, base }),
   pictureReads: () => ({ ...pictureReads }),
+  documentReads: () => ({ ...documentReads }),
   /** Gives the remote `count` commits that the next fetch brings in. */
   setRemoteCommits: (count: number) => void (remoteCommits = count),
   backgroundFetches: () => backgroundFetches,
@@ -284,6 +287,79 @@ async function operation(command: string, effect: () => void) {
   const warning = warnings.get(command) ?? null;
   warnings.delete(command);
   return warning;
+}
+
+/** A file and its committed copy, as the backend reads them. */
+function readFixtureDocument(input: Record<string, unknown>) {
+  const path = input.path as string;
+  const binary = binaries.get(path);
+  if (binary)
+    return {
+      text: null,
+      base: null,
+      exists: binary.size !== null,
+      binary: true,
+      tooLarge: false,
+      directory: false,
+      encoding: null,
+      bom: false,
+      size: binary.size,
+      baseSize: input.basePath ? binary.baseSize : null,
+    };
+  const stored = encoded.get(path);
+  if (stored) {
+    const encoding = (input.encoding as string | null) ?? stored.encoding;
+    const text = encoding === null ? undefined : stored.readings[encoding];
+    if (encoding !== null && text === undefined)
+      throw `这个文件不是有效的 ${encoding} 文本，没有改用这个编码打开`;
+    return {
+      text: text ?? null,
+      base: text !== undefined && input.basePath ? text : null,
+      exists: true,
+      binary: text === undefined,
+      tooLarge: false,
+      directory: false,
+      encoding,
+      bom: encoding === stored.encoding && stored.bom,
+    };
+  }
+  if (changes[path]?.status === "N")
+    return {
+      text: null,
+      base: null,
+      exists: true,
+      binary: false,
+      tooLarge: false,
+      directory: true,
+    };
+  const text = disk.get(path);
+  // Deleted, or never there: the backend reports both as missing.
+  if (text === undefined && (removed.has(path) || !head(path)))
+    return {
+      text: null,
+      base: input.basePath ? head(path) : null,
+      exists: false,
+      binary: false,
+      tooLarge: false,
+    };
+  if (text === undefined) throw new Error("Unknown fixture file: " + path);
+  if (tooLarge.has(path))
+    return {
+      text: null,
+      base: null,
+      exists: true,
+      binary: false,
+      tooLarge: true,
+    };
+  return {
+    text,
+    base: input.basePath ? head(path) : null,
+    exists: true,
+    binary: false,
+    tooLarge: false,
+    encoding: "UTF-8",
+    bom: false,
+  };
 }
 
 mockWindows("main");
@@ -360,76 +436,15 @@ mockIPC(
       case "list_files":
         return { paths: [...disk.keys()], truncated: listTruncated };
       case "read_document": {
-        const binary = binaries.get(path);
-        if (binary)
-          return {
-            text: null,
-            base: null,
-            exists: binary.size !== null,
-            binary: true,
-            tooLarge: false,
-            directory: false,
-            encoding: null,
-            bom: false,
-            size: binary.size,
-            baseSize: input.basePath ? binary.baseSize : null,
-          };
-        const stored = encoded.get(path);
-        if (stored) {
-          const encoding = (input.encoding as string | null) ?? stored.encoding;
-          const text =
-            encoding === null ? undefined : stored.readings[encoding];
-          if (encoding !== null && text === undefined)
-            throw `这个文件不是有效的 ${encoding} 文本，没有改用这个编码打开`;
-          return {
-            text: text ?? null,
-            base: text !== undefined && input.basePath ? text : null,
-            exists: true,
-            binary: text === undefined,
-            tooLarge: false,
-            directory: false,
-            encoding,
-            bom: encoding === stored.encoding && stored.bom,
-          };
+        const read = readFixtureDocument(input);
+        // The backend stamps each read; an unchanged file is not sent again.
+        const stamp = JSON.stringify([read, input.basePath, input.encoding]);
+        if (input.known === stamp) {
+          documentReads.unchanged++;
+          return { stamp, unchanged: true, exists: false, text: null };
         }
-        if (changes[path]?.status === "N")
-          return {
-            text: null,
-            base: null,
-            exists: true,
-            binary: false,
-            tooLarge: false,
-            directory: true,
-          };
-        const text = disk.get(path);
-        // Deleted, or never there: the backend reports both as missing.
-        if (text === undefined && (removed.has(path) || !head(path)))
-          return {
-            text: null,
-            base: input.basePath ? head(path) : null,
-            exists: false,
-            binary: false,
-            tooLarge: false,
-          };
-        if (text === undefined)
-          throw new Error("Unknown fixture file: " + path);
-        if (tooLarge.has(path))
-          return {
-            text: null,
-            base: null,
-            exists: true,
-            binary: false,
-            tooLarge: true,
-          };
-        return {
-          text,
-          base: input.basePath ? head(path) : null,
-          exists: true,
-          binary: false,
-          tooLarge: false,
-          encoding: "UTF-8",
-          bom: false,
-        };
+        documentReads.full++;
+        return { ...read, stamp, unchanged: false };
       }
       case "save_document": {
         if (disk.get(path) !== input.before)
