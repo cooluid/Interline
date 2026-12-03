@@ -1,11 +1,13 @@
 import { api } from "./api";
 import { el, button } from "./dom";
+import { t } from "./i18n";
 import type { Workspace } from "./workspace";
 import type { Operations } from "./operations";
 import { ModelSettingsDialog } from "./model-settings";
+import type { SettingsDialog } from "./settings-dialog";
 
 export class CommitAssistant {
-  readonly settings = new ModelSettingsDialog();
+  readonly settings: ModelSettingsDialog;
   private readonly message = el<HTMLTextAreaElement>("commit-message");
   private context = "";
   private request?: symbol;
@@ -17,7 +19,9 @@ export class CommitAssistant {
     private workspace: Workspace,
     private operations: Operations,
     private refresh: () => void,
+    dialog: SettingsDialog,
   ) {
+    this.settings = new ModelSettingsDialog(dialog);
     button("apply-suggestion").onclick = () => this.fill(this.candidate);
     button("dismiss-suggestion").onclick = () => {
       this.candidate = "";
@@ -55,23 +59,28 @@ export class CommitAssistant {
     button("generate-message").disabled =
       !!this.request || !paths.length || this.operations.busy;
     el("generate-label").textContent =
-      this.request && !this.settings.open ? "生成中…" : "生成说明";
+      this.request && !this.settings.open
+        ? t("assistant.generating")
+        : t("assistant.generate");
     el("suggestion").hidden = !this.candidate;
     el("suggested-text").textContent = this.candidate;
   }
 
   async configure() {
     if (this.settings.open || this.opening) return;
+    // Only the read below needs guarding: once the window is open, `settings.open` says so,
+    // and the window can be opened again as soon as it closes.
     this.opening = true;
+    let current;
     try {
-      const current = await api.modelSettings();
-      // A request started with the previous profile must not update this composer.
-      this.request = undefined;
-      this.render();
-      await this.settings.edit(current, false);
+      current = await api.modelSettings();
     } finally {
       this.opening = false;
     }
+    // A request started with the previous profile must not update this composer.
+    this.request = undefined;
+    this.render();
+    await this.settings.edit(current, false, "last");
   }
 
   private fill(text: string) {
@@ -114,7 +123,7 @@ export class CommitAssistant {
       }
       if (!settings || this.request !== id) return;
       if (
-        !(await this.operations.saveSelectedDraft(paths, "生成说明")) ||
+        !(await this.operations.saveSelectedDraft(paths, "generate")) ||
         this.request !== id
       )
         return;

@@ -1,10 +1,11 @@
 import {
-  changeLabels,
+  changeLabel,
   FILE_LIST_LIMIT,
   type Change,
   type FileListing,
 } from "./api";
 import { el, icon } from "./dom";
+import { currentLocale, t } from "./i18n";
 import { rank, type FuzzyMatch } from "./fuzzy";
 import { fileIcon } from "./tree";
 
@@ -95,7 +96,8 @@ export class QuickOpen {
       (error) => {
         if (id !== this.loadId) return;
         this.loading = false;
-        if (this.open) this.render(true, "无法读取文件列表：" + String(error));
+        if (this.open)
+          this.render(true, t("quickOpen.failed", { error: String(error) }));
       },
     );
   }
@@ -174,13 +176,15 @@ export class QuickOpen {
     this.note.textContent =
       failure ??
       (this.loading && !this.listing
-        ? "正在读取文件列表…"
+        ? t("quickOpen.loading")
         : query && !this.results.length
-          ? "没有匹配的文件"
+          ? t("quickOpen.none")
           : !query && !this.results.length
-            ? "输入文件名查找"
+            ? t("quickOpen.hint")
             : this.listing?.files.truncated
-              ? `文件太多，只在前 ${FILE_LIST_LIMIT.toLocaleString("zh-CN")} 个里查找。`
+              ? t("quickOpen.truncated", {
+                  count: FILE_LIST_LIMIT.toLocaleString(currentLocale()),
+                })
               : "");
     this.note.hidden = !this.note.textContent;
     this.highlight();
@@ -205,7 +209,7 @@ export class QuickOpen {
       const badge = document.createElement("span");
       badge.className = "tree-badge b-" + change.status;
       badge.textContent = change.status;
-      badge.title = changeLabels[change.status];
+      badge.title = changeLabel(change.status);
       row.append(badge);
     }
     row.onmousemove = () => {

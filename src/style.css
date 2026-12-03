@@ -9,6 +9,7 @@
 }
 :root {
   --sidebar-width: clamp(213px, 24vw, 280px);
+  --editor-font-size: 12.5px;
   --bg: #fbfaf7;
   --surface: #f5f3ee;
   --rail: #f1efe8;
@@ -563,8 +564,8 @@ footer {
   color: var(--muted);
 }
 #settings-dialog {
-  width: min(400px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  width: min(660px, calc(100vw - 32px));
+  height: min(500px, calc(100vh - 32px));
   padding: 0;
   color: var(--ink);
   background: var(--bg);
@@ -576,7 +577,6 @@ footer {
   background: #20282055;
 }
 #model-form {
-  padding: 20px 24px;
   display: grid;
   gap: 10px;
 }
@@ -584,11 +584,305 @@ footer {
   margin: 0;
   font-size: 20px;
 }
-#model-form h3 {
-  margin: 0;
+
+/* Settings: a section list on the left, the chosen section on the right. */
+.settings {
+  position: relative;
+  display: grid;
+  grid-template-columns: 158px 1fr;
+  height: 100%;
+}
+.settings-nav {
+  padding: 18px 10px;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+}
+.settings-nav h2 {
+  margin: 0 10px 14px;
+  font-size: 17px;
+}
+.settings-nav [role="tablist"] {
+  display: grid;
+  gap: 2px;
+}
+.settings-nav [role="tab"] {
+  justify-content: flex-start;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
   font-size: 13px;
-  font-weight: 550;
   color: var(--soft);
+}
+.settings-nav [role="tab"]:hover {
+  background: var(--surface);
+}
+.settings-nav [role="tab"][aria-selected="true"] {
+  color: var(--ink);
+  background: var(--selected);
+  font-weight: 550;
+}
+.settings-body {
+  overflow-y: auto;
+  padding: 20px 26px 24px;
+}
+.settings-body h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.settings-body fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 46px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+}
+fieldset.setting-row legend {
+  float: left;
+}
+.setting-row small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.setting-block {
+  padding: 12px 0 14px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+}
+.setting-hint {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.settings-body select {
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  height: 29px;
+  padding: 0 8px;
+}
+.settings-body select:focus-visible,
+.settings-body input:focus-visible + span,
+.settings-body .switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* Light, dark or system: one segmented control of radio buttons. */
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.segmented label {
+  position: relative;
+}
+.segmented input,
+.palette-choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.segmented span {
+  display: block;
+  padding: 3px 11px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--soft);
+  cursor: pointer;
+}
+.segmented input:checked + span {
+  color: var(--ink);
+  background: var(--bg);
+  box-shadow: 0 1px 2px #0002;
+}
+.palettes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 10px;
+}
+.palette-choice {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--soft);
+  cursor: pointer;
+}
+.palette-swatch {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1fr;
+  height: 42px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.palette-choice input:checked ~ .palette-swatch {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.palette-choice input:checked ~ span:last-child {
+  color: var(--ink);
+}
+/* Each sample shows its palette in the current light or dark mode: paper, ink, accent, green. */
+[data-palette-sample="paper"] i:nth-child(1) {
+  background: #fbfaf7;
+}
+[data-palette-sample="paper"] i:nth-child(2) {
+  background: #303833;
+}
+[data-palette-sample="paper"] i:nth-child(3) {
+  background: #9b563a;
+}
+[data-palette-sample="paper"] i:nth-child(4) {
+  background: #48664f;
+}
+[data-palette-sample="slate"] i:nth-child(1) {
+  background: #ffffff;
+}
+[data-palette-sample="slate"] i:nth-child(2) {
+  background: #1f2328;
+}
+[data-palette-sample="slate"] i:nth-child(3) {
+  background: #0969da;
+}
+[data-palette-sample="slate"] i:nth-child(4) {
+  background: #1a7f37;
+}
+[data-palette-sample="contrast"] i:nth-child(1) {
+  background: #ffffff;
+}
+[data-palette-sample="contrast"] i:nth-child(2) {
+  background: #000000;
+}
+[data-palette-sample="contrast"] i:nth-child(3) {
+  background: #0037b3;
+}
+[data-palette-sample="contrast"] i:nth-child(4) {
+  background: #00641e;
+}
+[data-theme="dark"] [data-palette-sample="paper"] i:nth-child(1) {
+  background: #222622;
+}
+[data-theme="dark"] [data-palette-sample="paper"] i:nth-child(2) {
+  background: #e8e8df;
+}
+[data-theme="dark"] [data-palette-sample="paper"] i:nth-child(3) {
+  background: #df9f78;
+}
+[data-theme="dark"] [data-palette-sample="paper"] i:nth-child(4) {
+  background: #a0bd9e;
+}
+[data-theme="dark"] [data-palette-sample="slate"] i:nth-child(1) {
+  background: #0d1117;
+}
+[data-theme="dark"] [data-palette-sample="slate"] i:nth-child(2) {
+  background: #e6edf3;
+}
+[data-theme="dark"] [data-palette-sample="slate"] i:nth-child(3) {
+  background: #4493f8;
+}
+[data-theme="dark"] [data-palette-sample="slate"] i:nth-child(4) {
+  background: #3fb950;
+}
+[data-theme="dark"] [data-palette-sample="contrast"] i:nth-child(1) {
+  background: #000000;
+}
+[data-theme="dark"] [data-palette-sample="contrast"] i:nth-child(2) {
+  background: #ffffff;
+}
+[data-theme="dark"] [data-palette-sample="contrast"] i:nth-child(3) {
+  background: #ffd400;
+}
+[data-theme="dark"] [data-palette-sample="contrast"] i:nth-child(4) {
+  background: #5cf08a;
+}
+/* A checkbox drawn as an on/off switch. */
+.switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  margin: 0;
+  border-radius: 9px;
+  background: var(--line);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg);
+  box-shadow: 0 1px 2px #0003;
+  transition: transform 0.15s;
+}
+.switch:checked {
+  background: var(--green);
+}
+.switch:checked::before {
+  transform: translateX(14px);
+}
+.settings-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  font-size: 19px;
+  color: var(--muted);
+}
+.settings-close:hover {
+  background: var(--surface);
+}
+.about {
+  padding-top: 26px;
+  text-align: center;
+}
+.about .paper-mark {
+  margin-bottom: 18px;
+  transform: rotate(-5deg) scale(0.8);
+}
+.about h3 {
+  margin: 0 0 6px;
+  font:
+    34px/1 "Instrument Serif",
+    Georgia,
+    serif;
+}
+.about h3 span {
+  margin-left: 8px;
+  font-size: 20px;
+  color: var(--muted);
+}
+.about p {
+  margin: 4px 0;
+  font-size: 12.5px;
+  color: var(--soft);
+}
+.about-credits {
+  padding-top: 10px;
+  color: var(--muted);
 }
 #model-form label {
   display: grid;
@@ -934,7 +1228,7 @@ footer {
 }
 .cm-editor {
   height: 100%;
-  font-size: 12.5px;
+  font-size: var(--editor-font-size);
   line-height: 1.75;
   color: var(--ink);
 }
@@ -970,7 +1264,7 @@ footer {
   box-sizing: content-box;
   min-width: calc(6ch + 1px);
   padding-right: 8px;
-  font-size: 11px;
+  font-size: calc(var(--editor-font-size) - 1.5px);
 }
 .cm-editor .cm-activeLineGutter {
   background: var(--surface);
@@ -1170,26 +1464,110 @@ footer {
   color: inherit;
   font-size: 19px;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #222622;
-    --surface: #282d28;
-    --rail: #292c27;
-    --ink: #e8e8df;
-    --soft: #b7bdb2;
-    --muted: #929b91;
-    --line: #3a4038;
-    --accent: #df9f78;
-    --accent-bg: #45382e;
-    --selected: #3e4b3d;
-    --green: #a0bd9e;
-    --green-bg: #2b3e30;
-    --red: #deaa98;
-    --red-bg: #44322e;
-    --syntax-key: #d5a1b6;
-    --syntax-str: #a4c5a4;
-    --syntax-num: #e1ae83;
-    --syntax-fn: #9dc5d5;
-  }
+/* Colour schemes. Paper light is the base above; data-palette and data-theme, set from the
+   settings (system follows prefers-color-scheme), pick the others. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #222622;
+  --surface: #282d28;
+  --rail: #292c27;
+  --ink: #e8e8df;
+  --soft: #b7bdb2;
+  --muted: #929b91;
+  --line: #3a4038;
+  --accent: #df9f78;
+  --accent-bg: #45382e;
+  --selected: #3e4b3d;
+  --green: #a0bd9e;
+  --green-bg: #2b3e30;
+  --red: #deaa98;
+  --red-bg: #44322e;
+  --syntax-key: #d5a1b6;
+  --syntax-str: #a4c5a4;
+  --syntax-num: #e1ae83;
+  --syntax-fn: #9dc5d5;
+}
+:root[data-palette="slate"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f6f8fa;
+  --rail: #f1f4f7;
+  --ink: #1f2328;
+  --soft: #57606a;
+  --muted: #6e7781;
+  --line: #d8dee4;
+  --accent: #0969da;
+  --accent-bg: #ddf4ff;
+  --selected: #dbe9f8;
+  --green: #1a7f37;
+  --green-bg: #dafbe1;
+  --red: #cf222e;
+  --red-bg: #ffebe9;
+  --syntax-key: #8250df;
+  --syntax-str: #0a3069;
+  --syntax-num: #953800;
+  --syntax-fn: #0550ae;
+}
+:root[data-palette="slate"][data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1117;
+  --surface: #161b22;
+  --rail: #11161d;
+  --ink: #e6edf3;
+  --soft: #b1bac4;
+  --muted: #8b949e;
+  --line: #30363d;
+  --accent: #4493f8;
+  --accent-bg: #12263f;
+  --selected: #1f2d3d;
+  --green: #3fb950;
+  --green-bg: #12261e;
+  --red: #f85149;
+  --red-bg: #2d1214;
+  --syntax-key: #d2a8ff;
+  --syntax-str: #a5d6ff;
+  --syntax-num: #ffa657;
+  --syntax-fn: #79c0ff;
+}
+:root[data-palette="contrast"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f0f0f0;
+  --rail: #e8e8e8;
+  --ink: #000000;
+  --soft: #1a1a1a;
+  --muted: #454545;
+  --line: #767676;
+  --accent: #0037b3;
+  --accent-bg: #dce5ff;
+  --selected: #c9dbff;
+  --green: #00641e;
+  --green-bg: #d4f5db;
+  --red: #b00020;
+  --red-bg: #fde0e3;
+  --syntax-key: #7a00a8;
+  --syntax-str: #00641e;
+  --syntax-num: #8a3a00;
+  --syntax-fn: #00468c;
+}
+:root[data-palette="contrast"][data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #111111;
+  --rail: #0a0a0a;
+  --ink: #ffffff;
+  --soft: #ebebeb;
+  --muted: #b8b8b8;
+  --line: #8c8c8c;
+  --accent: #ffd400;
+  --accent-bg: #3a3000;
+  --selected: #24407e;
+  --green: #5cf08a;
+  --green-bg: #0d3318;
+  --red: #ff7070;
+  --red-bg: #3d0f0f;
+  --syntax-key: #f4a6ff;
+  --syntax-str: #8cf2a5;
+  --syntax-num: #ffcf70;
+  --syntax-fn: #8ccfff;
 }

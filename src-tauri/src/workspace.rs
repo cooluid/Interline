@@ -48,10 +48,16 @@ pub fn publish_remote(raw: &[u8]) -> Result<String, &'static str> {
     let names = String::from_utf8_lossy(raw);
     let remotes: Vec<_> = names.lines().collect();
     match remotes.as_slice() {
-        [] => Err("还没有远程仓库，请先在终端用 git remote add 添加"),
+        [] => Err(tr!(
+            "还没有远程仓库，请先在终端用 git remote add 添加",
+            "There's no remote yet. Add one in a terminal with git remote add."
+        )),
         [only] => Ok((*only).to_owned()),
         _ if remotes.contains(&"origin") => Ok("origin".into()),
-        _ => Err("有多个远程仓库，请先在终端为当前分支设置上游"),
+        _ => Err(tr!(
+            "有多个远程仓库，请先在终端为当前分支设置上游",
+            "There are several remotes. Set an upstream for the current branch in a terminal first."
+        )),
     }
 }
 
@@ -76,7 +82,11 @@ fn parse_branch(header: &str, into: &mut Snapshot) {
         .strip_prefix("No commits yet on ")
         .or_else(|| names.strip_prefix("Initial commit on "));
     if initial.is_some() {
-        into.publication = Some(Publication::Blocked("先创建首次提交，再发布分支".into()));
+        let reason = tr!(
+            "先创建首次提交，再发布分支",
+            "Make the first commit before publishing the branch"
+        );
+        into.publication = Some(Publication::Blocked(reason.into()));
     }
     let names = initial.unwrap_or(names);
     let (branch, upstream) = match names.split_once("...") {
@@ -129,17 +139,23 @@ pub fn io_error(action: &str) -> impl Fn(io::Error) -> String + '_ {
     move |e| {
         use io::ErrorKind::*;
         let reason = match e.kind() {
-            NotFound => "文件或文件夹不存在".to_owned(),
-            PermissionDenied => "没有访问权限".to_owned(),
-            AlreadyExists => "目标已存在".to_owned(),
-            IsADirectory => "目标是文件夹".to_owned(),
-            NotADirectory => "路径中有一段不是文件夹".to_owned(),
-            StorageFull => "磁盘空间不足".to_owned(),
-            ReadOnlyFilesystem => "磁盘为只读".to_owned(),
-            ResourceBusy => "文件正被其他程序占用".to_owned(),
+            NotFound => tr!("文件或文件夹不存在", "the file or folder doesn't exist").to_owned(),
+            PermissionDenied => tr!("没有访问权限", "permission denied").to_owned(),
+            AlreadyExists => tr!("目标已存在", "the destination already exists").to_owned(),
+            IsADirectory => tr!("目标是文件夹", "the destination is a folder").to_owned(),
+            NotADirectory => {
+                tr!("路径中有一段不是文件夹", "part of the path isn't a folder").to_owned()
+            }
+            StorageFull => tr!("磁盘空间不足", "there isn't enough disk space").to_owned(),
+            ReadOnlyFilesystem => tr!("磁盘为只读", "the disk is read-only").to_owned(),
+            ResourceBusy => tr!(
+                "文件正被其他程序占用",
+                "the file is in use by another program"
+            )
+            .to_owned(),
             _ => e.to_string(),
         };
-        format!("{action}：{reason}")
+        tr!(format!("{action}：{reason}"), format!("{action}: {reason}"))
     }
 }
 
@@ -174,7 +190,7 @@ fn find_git() -> Option<PathBuf> {
 
 /// A Git command for `root`; arguments added by the caller follow the global options.
 pub fn command(root: &Path) -> Result<Command, String> {
-    let program = git_program().ok_or("未找到 Git")?;
+    let program = git_program().ok_or(tr!("未找到 Git", "Couldn't find Git"))?;
     let mut command = Command::new(program);
     #[cfg(windows)]
     {
@@ -199,7 +215,7 @@ pub fn git(root: &Path, args: &[&str]) -> Result<Output, String> {
         .args(args)
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(io_error("无法运行 Git"))
+        .map_err(io_error(tr!("无法运行 Git", "Couldn't run Git")))
 }
 
 fn checked_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -207,9 +223,11 @@ fn checked_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     if out.status.success() {
         Ok(out.stdout)
     } else {
-        Err(format!(
-            "Git 命令失败：{}",
-            String::from_utf8_lossy(&out.stderr).trim()
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let detail = stderr.trim();
+        Err(tr!(
+            format!("Git 命令失败：{detail}"),
+            format!("Git command failed: {detail}")
         ))
     }
 }
@@ -219,9 +237,10 @@ fn inside_repository(folder: &Path) -> bool {
 }
 
 pub fn project(path: &str) -> Result<Project, String> {
-    let folder = fs::canonicalize(path).map_err(io_error("无法打开文件夹"))?;
+    let folder = fs::canonicalize(path)
+        .map_err(io_error(tr!("无法打开文件夹", "Couldn't open the folder")))?;
     if !folder.is_dir() {
-        return Err("请选择项目文件夹".into());
+        return Err(tr!("请选择项目文件夹", "Choose a project folder").into());
     }
     let plain = |warning: Option<String>| Project {
         root: folder.clone(),
@@ -229,21 +248,35 @@ pub fn project(path: &str) -> Result<Project, String> {
         warning,
     };
     if git_program().is_none() {
-        let warning = inside_repository(&folder)
-            .then(|| "未找到 Git，已按普通文件夹打开。安装 Git 后重新打开即可查看改动。".into());
+        let warning = inside_repository(&folder).then(|| {
+            tr!(
+                "未找到 Git，已按普通文件夹打开。安装 Git 后重新打开即可查看改动。",
+                "Git wasn't found, so the folder was opened as a plain folder. Install Git and open it again to see changes."
+            )
+            .into()
+        });
         return Ok(plain(warning));
     }
     let out = git(&folder, &["rev-parse", "--show-toplevel"])?;
     if !out.status.success() {
         let warning = inside_repository(&folder).then(|| {
-            format!(
-                "Git 无法读取这个仓库，已按普通文件夹打开：{}",
-                String::from_utf8_lossy(&out.stderr).trim()
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let detail = stderr.trim();
+            tr!(
+                format!("Git 无法读取这个仓库，已按普通文件夹打开：{detail}"),
+                format!(
+                    "Git can't read this repository, so it was opened as a plain folder: {detail}"
+                )
             )
         });
         return Ok(plain(warning));
     }
-    let root = String::from_utf8(out.stdout).map_err(|_| "仓库路径不是有效的 UTF-8")?;
+    let root = String::from_utf8(out.stdout).map_err(|_| {
+        tr!(
+            "仓库路径不是有效的 UTF-8",
+            "The repository path isn't valid UTF-8"
+        )
+    })?;
     Ok(Project {
         root: PathBuf::from(root.trim_end_matches(['\r', '\n'])),
         git: true,
@@ -468,8 +501,12 @@ pub fn relative(path: &str) -> Result<&Path, String> {
     if valid {
         Ok(parsed)
     } else {
-        Err("文件路径无效".into())
+        Err(invalid_path().into())
     }
+}
+
+fn invalid_path() -> &'static str {
+    tr!("文件路径无效", "Invalid file path")
 }
 
 pub fn local_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
@@ -484,7 +521,11 @@ pub fn local_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
             .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
             || fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink())
         {
-            return Err("此路径不支持文本编辑".into());
+            return Err(tr!(
+                "此路径不支持文本编辑",
+                "Text editing isn't supported for this path"
+            )
+            .into());
         }
         ancestor = p.parent();
     }
@@ -500,11 +541,12 @@ enum Contents {
 
 fn read_work_tree(target: &Path) -> Result<Contents, String> {
     let missing = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
+    let failed = io_error(tr!("无法读取文件", "Couldn't read the file"));
     let size = match fs::metadata(target) {
         Ok(meta) if meta.is_dir() => return Ok(Contents::Directory),
         Ok(meta) => meta.len(),
         Err(e) if missing(&e) => return Ok(Contents::Missing),
-        Err(e) => return Err(io_error("无法读取文件")(e)),
+        Err(e) => return Err(failed(e)),
     };
     if size > MAX_TEXT_BYTES {
         return Ok(Contents::TooLarge);
@@ -512,7 +554,7 @@ fn read_work_tree(target: &Path) -> Result<Contents, String> {
     match fs::read(target) {
         Ok(bytes) => Ok(Contents::Bytes(bytes)),
         Err(e) if missing(&e) => Ok(Contents::Missing),
-        Err(e) => Err(io_error("无法读取文件")(e)),
+        Err(e) => Err(failed(e)),
     }
 }
 
@@ -525,7 +567,12 @@ fn read_head(root: &Path, path: &str) -> Result<Contents, String> {
     let size: u64 = String::from_utf8_lossy(&size.stdout)
         .trim()
         .parse()
-        .map_err(|_| "无法读取 Git 原文大小")?;
+        .map_err(|_| {
+            tr!(
+                "无法读取 Git 原文大小",
+                "Couldn't read the size of the committed copy"
+            )
+        })?;
     if size > MAX_TEXT_BYTES {
         return Ok(Contents::TooLarge);
     }
@@ -569,10 +616,11 @@ pub fn document(
             }
             None => match chosen {
                 Some(encoding) => {
-                    return Err(format!(
-                        "这个文件不是有效的 {} 文本，没有改用这个编码打开",
-                        encoding.name()
-                    ))
+                    let name = encoding.name();
+                    return Err(tr!(
+                        format!("这个文件不是有效的 {name} 文本，没有改用这个编码打开"),
+                        format!("This file isn't valid {name} text, so it wasn't reopened in that encoding")
+                    ));
                 }
                 None => doc.binary = true,
             },
@@ -615,23 +663,28 @@ pub fn save(
     save_as: Option<&Stored>,
 ) -> Result<(), String> {
     let target = local_path(root, path)?;
-    let failed = io_error("无法保存文件");
+    let failed = io_error(tr!("无法保存文件", "Couldn't save the file"));
     let read_as = text::named(&stored.encoding)?;
     let write = save_as.unwrap_or(stored);
     let write_as = text::named(&write.encoding)?;
     // Compare bytes, not text: the file on disk must be exactly what was loaded.
     let loaded = text::encode(before, read_as, stored.bom).ok();
     if loaded.as_deref() != Some(fs::read(&target).map_err(&failed)?.as_slice()) {
-        return Err("磁盘上的文件已变化。请先复制需要保留的编辑，再重新载入文件。".into());
+        return Err(tr!(
+            "磁盘上的文件已变化。请先复制需要保留的编辑，再重新载入文件。",
+            "The file has changed on disk. Copy any edits you want to keep, then reload the file."
+        )
+        .into());
     }
     let bytes = text::encode(after, write_as, write.bom).map_err(|character| {
-        format!(
-            "“{character}”无法用 {} 编码保存。可以删掉这个字符，或在状态栏的编码菜单里把文件转成 UTF-8。",
-            write_as.name()
+        let name = write_as.name();
+        tr!(
+            format!("“{character}”无法用 {name} 编码保存。可以删掉这个字符，或在状态栏的编码菜单里把文件转成 UTF-8。"),
+            format!("\"{character}\" can't be saved in the {name} encoding. Delete the character, or convert the file to UTF-8 from the encoding menu in the status bar.")
         )
     })?;
     let permissions = fs::metadata(&target).map_err(&failed)?.permissions();
-    let parent = target.parent().ok_or("文件路径无效")?;
+    let parent = target.parent().ok_or_else(invalid_path)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(&failed)?;
     temp.write_all(&bytes).map_err(&failed)?;
     temp.as_file()
@@ -1001,6 +1054,31 @@ mod tests {
     fn translates_common_io_errors() {
         let message = io_error("无法读取文件")(io::Error::from(io::ErrorKind::NotFound));
         assert_eq!(message, "无法读取文件：文件或文件夹不存在");
+    }
+
+    #[test]
+    fn writes_errors_in_english() {
+        use crate::i18n::in_english;
+        let not_found = || io::Error::from(io::ErrorKind::NotFound);
+        let message = in_english(|| {
+            io_error(tr!("无法读取文件", "Couldn't read the file"))(not_found())
+        });
+        assert_eq!(
+            message,
+            "Couldn't read the file: the file or folder doesn't exist"
+        );
+        let (_dir, root) = temp_root();
+        fs::write(root.join("a.txt"), "a").unwrap();
+        let gbk = Stored {
+            encoding: "GBK".into(),
+            bom: false,
+        };
+        let error = in_english(|| save(&root, "a.txt", "a", "a 😀", &gbk, None)).unwrap_err();
+        assert_eq!(
+            error,
+            "\"😀\" can't be saved in the GBK encoding. Delete the character, or convert the file to UTF-8 from the encoding menu in the status bar."
+        );
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "a");
     }
 
     /// Builds a repository whose own config names programs that would leave marker files.

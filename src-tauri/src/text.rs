@@ -16,7 +16,12 @@ pub struct Decoded {
 pub fn named(name: &str) -> Result<&'static Encoding, String> {
     Encoding::for_label(name.as_bytes())
         .filter(|encoding| *encoding != REPLACEMENT)
-        .ok_or_else(|| format!("不支持“{name}”编码"))
+        .ok_or_else(|| {
+            tr!(
+                format!("不支持“{name}”编码"),
+                format!("The \"{name}\" encoding isn't supported")
+            )
+        })
 }
 
 /// Reads `bytes` as text. `chosen` names the encoding outright; otherwise it is recognised
@@ -175,6 +180,12 @@ mod tests {
         assert_eq!(named("gbk"), Ok(GBK));
         assert!(named("replacement").is_err());
         assert!(named("nonsense").is_err());
+    }
+
+    #[test]
+    fn names_unsupported_encodings_in_english() {
+        let error = crate::i18n::in_english(|| named("nonsense")).unwrap_err();
+        assert_eq!(error, "The \"nonsense\" encoding isn't supported");
     }
 
     #[test]

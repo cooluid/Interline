@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>Interline · 行间</title>
+    <script src="/boot.js"></script>
   </head>
   <body>
     <div id="app">
@@ -16,6 +17,7 @@
           <button
             id="open"
             class="icon-button"
+            data-i18n-label="open.label"
             aria-label="打开项目"
             title="打开项目"
           >
@@ -34,13 +36,28 @@
               id="view-modes"
               class="modes"
               role="group"
+              data-i18n-label="view.modes"
               aria-label="文件视图"
             >
-              <button id="diff-mode" aria-label="改动对照" title="改动对照">
-                <i data-icon="diff"></i><span>改动对照</span>
+              <button
+                id="diff-mode"
+                data-i18n-label="view.diff"
+                data-i18n-title="view.diff"
+                aria-label="改动对照"
+                title="改动对照"
+              >
+                <i data-icon="diff"></i
+                ><span data-i18n="view.diff">改动对照</span>
               </button>
-              <button id="edit-mode" aria-label="文件内容" title="文件内容">
-                <i data-icon="code"></i><span>文件内容</span>
+              <button
+                id="edit-mode"
+                data-i18n-label="view.edit"
+                data-i18n-title="view.edit"
+                aria-label="文件内容"
+                title="文件内容"
+              >
+                <i data-icon="code"></i
+                ><span data-i18n="view.edit">文件内容</span>
               </button>
             </div>
             <button
@@ -55,6 +72,7 @@
             <button
               id="save"
               class="icon-button"
+              data-i18n-label="save.label"
               aria-label="保存"
               title="保存"
               disabled
@@ -69,24 +87,41 @@
           <div class="project-head">
             <span class="project-glyph"><i data-icon="folders"></i></span>
             <div>
-              <small>工作区</small><strong id="project-name">未打开项目</strong>
+              <small data-i18n="workspace">工作区</small
+              ><strong id="project-name">未打开项目</strong>
             </div>
             <button
               id="settings"
               class="icon-button"
+              data-i18n-label="settings.button"
               aria-label="设置"
               title="设置"
             >
               <i data-icon="settings"></i>
             </button>
           </div>
-          <div class="scope" role="group" aria-label="文件范围">
+          <div
+            class="scope"
+            role="group"
+            data-i18n-label="scope.label"
+            aria-label="文件范围"
+          >
             <button id="changes" class="active">
-              <i data-icon="diff"></i>改动 <span id="total">0</span></button
-            ><button id="files"><i data-icon="tree"></i>全部文件</button>
+              <i data-icon="diff"></i
+              ><span data-i18n="scope.changes">改动</span>
+              <span id="total">0</span></button
+            ><button id="files">
+              <i data-icon="tree"></i
+              ><span data-i18n="scope.files">全部文件</span>
+            </button>
           </div>
           <div class="tree-area">
-            <div id="tree" role="tree" aria-label="项目文件树"></div>
+            <div
+              id="tree"
+              role="tree"
+              data-i18n-label="tree.label"
+              aria-label="项目文件树"
+            ></div>
             <div id="tree-message" class="tree-message"></div>
           </div>
           <form id="commit-panel" class="commit-panel" hidden>
@@ -108,14 +143,26 @@
               id="commit-message"
               rows="3"
               placeholder="提交信息"
+              data-i18n-label="commit.label"
               aria-label="提交信息"
               spellcheck="false"
             ></textarea>
             <div id="suggestion" class="suggestion" hidden>
               <p id="suggested-text"></p>
               <div>
-                <button id="dismiss-suggestion" type="button">忽略</button
-                ><button id="apply-suggestion" type="button">替换原文</button>
+                <button
+                  id="dismiss-suggestion"
+                  type="button"
+                  data-i18n="suggestion.dismiss"
+                >
+                  忽略</button
+                ><button
+                  id="apply-suggestion"
+                  type="button"
+                  data-i18n="suggestion.apply"
+                >
+                  替换原文
+                </button>
               </div>
             </div>
             <button id="commit" type="submit" class="primary" disabled>
@@ -127,11 +174,18 @@
             <span
               id="diverged"
               class="branch-warning"
+              data-i18n="diverged"
+              data-i18n-title="diverged.hint"
               title="请先在终端合并或变基"
               hidden
               >已分叉</span
             >
-            <button id="cancel-operation" class="foot-cancel" hidden>
+            <button
+              id="cancel-operation"
+              class="foot-cancel"
+              data-i18n="cancel"
+              hidden
+            >
               取消
             </button>
             <button id="pull" class="foot-button" aria-label="拉取" hidden>
@@ -141,7 +195,9 @@
             <button id="push" class="foot-button" aria-label="推送" hidden>
               <i data-icon="push"></i
               ><span id="ahead" class="commit-count" aria-hidden="true"></span
-              ><span id="publish-label" hidden>发布分支</span>
+              ><span id="publish-label" data-i18n="publish" hidden
+                >发布分支</span
+              >
             </button>
           </div>
         </aside>
@@ -152,9 +208,12 @@
                 <i></i><i></i><i></i>
               </div>
               <h1>Interline<span>行间</span></h1>
-              <p>打开本地文件夹，查看改动或编辑文件。</p>
+              <p data-i18n="welcome.text">
+                打开本地文件夹，查看改动或编辑文件。
+              </p>
               <button id="welcome-open" class="primary">
-                <i data-icon="folder-open"></i>打开项目
+                <i data-icon="folder-open"></i
+                ><span data-i18n="open.label">打开项目</span>
               </button>
             </div>
           </div>
@@ -164,15 +223,16 @@
               <h2 id="empty-title">选择一个文件</h2>
               <p id="empty-detail"></p>
               <button id="browse" class="quiet">
-                浏览全部文件<i data-icon="arrow-right"></i>
+                <span data-i18n="browse">浏览全部文件</span
+                ><i data-icon="arrow-right"></i>
               </button>
             </div>
           </div>
           <section id="document" hidden>
             <div id="conflict" hidden>
-              磁盘文件已变化，当前编辑仍保留。<button id="reload">
-                重新载入
-              </button>
+              <span data-i18n="conflict.text"
+                >磁盘文件已变化，当前编辑仍保留。</span
+              ><button id="reload" data-i18n="conflict.reload">重新载入</button>
             </div>
             <div id="editor"></div>
             <div id="file-note" hidden></div>
@@ -182,37 +242,88 @@
             ><span id="cursor"></span>
             <span id="encoding-picker" hidden>
               <span id="encoding-label" aria-hidden="true"></span>
-              <select id="encoding" aria-label="文件编码">
+              <select
+                id="encoding"
+                data-i18n-label="encoding.label"
+                aria-label="文件编码"
+              >
                 <option id="encoding-current" value="" hidden selected></option>
-                <optgroup id="encoding-reopen" label="以其他编码重新打开">
+                <optgroup
+                  id="encoding-reopen"
+                  data-i18n-group="encoding.reopen"
+                  label="以其他编码重新打开"
+                >
                   <option value="reopen:UTF-8">UTF-8</option>
-                  <option value="reopen:GBK">GBK（简体中文）</option>
-                  <option value="reopen:gb18030">GB18030（简体中文）</option>
-                  <option value="reopen:Big5">Big5（繁体中文）</option>
-                  <option value="reopen:Shift_JIS">Shift_JIS（日文）</option>
-                  <option value="reopen:EUC-JP">EUC-JP（日文）</option>
-                  <option value="reopen:EUC-KR">EUC-KR（韩文）</option>
-                  <option value="reopen:windows-1252">
+                  <option value="reopen:GBK" data-i18n="encoding.gbk">
+                    GBK（简体中文）
+                  </option>
+                  <option value="reopen:gb18030" data-i18n="encoding.gb18030">
+                    GB18030（简体中文）
+                  </option>
+                  <option value="reopen:Big5" data-i18n="encoding.big5">
+                    Big5（繁体中文）
+                  </option>
+                  <option
+                    value="reopen:Shift_JIS"
+                    data-i18n="encoding.shiftJis"
+                  >
+                    Shift_JIS（日文）
+                  </option>
+                  <option value="reopen:EUC-JP" data-i18n="encoding.eucJp">
+                    EUC-JP（日文）
+                  </option>
+                  <option value="reopen:EUC-KR" data-i18n="encoding.eucKr">
+                    EUC-KR（韩文）
+                  </option>
+                  <option
+                    value="reopen:windows-1252"
+                    data-i18n="encoding.windows1252"
+                  >
                     Windows-1252（西欧）
                   </option>
-                  <option value="reopen:windows-1251">
+                  <option
+                    value="reopen:windows-1251"
+                    data-i18n="encoding.windows1251"
+                  >
                     Windows-1251（西里尔）
                   </option>
                   <option value="reopen:UTF-16LE">UTF-16 LE</option>
                   <option value="reopen:UTF-16BE">UTF-16 BE</option>
                 </optgroup>
-                <optgroup id="encoding-convert" label="转换为其他编码并保存">
+                <optgroup
+                  id="encoding-convert"
+                  data-i18n-group="encoding.convert"
+                  label="转换为其他编码并保存"
+                >
                   <option value="save:UTF-8">UTF-8</option>
-                  <option value="save:GBK">GBK（简体中文）</option>
-                  <option value="save:gb18030">GB18030（简体中文）</option>
-                  <option value="save:Big5">Big5（繁体中文）</option>
-                  <option value="save:Shift_JIS">Shift_JIS（日文）</option>
-                  <option value="save:EUC-JP">EUC-JP（日文）</option>
-                  <option value="save:EUC-KR">EUC-KR（韩文）</option>
-                  <option value="save:windows-1252">
+                  <option value="save:GBK" data-i18n="encoding.gbk">
+                    GBK（简体中文）
+                  </option>
+                  <option value="save:gb18030" data-i18n="encoding.gb18030">
+                    GB18030（简体中文）
+                  </option>
+                  <option value="save:Big5" data-i18n="encoding.big5">
+                    Big5（繁体中文）
+                  </option>
+                  <option value="save:Shift_JIS" data-i18n="encoding.shiftJis">
+                    Shift_JIS（日文）
+                  </option>
+                  <option value="save:EUC-JP" data-i18n="encoding.eucJp">
+                    EUC-JP（日文）
+                  </option>
+                  <option value="save:EUC-KR" data-i18n="encoding.eucKr">
+                    EUC-KR（韩文）
+                  </option>
+                  <option
+                    value="save:windows-1252"
+                    data-i18n="encoding.windows1252"
+                  >
                     Windows-1252（西欧）
                   </option>
-                  <option value="save:windows-1251">
+                  <option
+                    value="save:windows-1251"
+                    data-i18n="encoding.windows1251"
+                  >
                     Windows-1251（西里尔）
                   </option>
                   <option value="save:UTF-16LE">UTF-16 LE</option>
@@ -224,68 +335,314 @@
         </main>
       </div>
       <div id="error" role="alert" hidden>
-        <span></span><button aria-label="关闭提示">×</button>
+        <span></span
+        ><button data-i18n-label="error.close" aria-label="关闭提示">×</button>
       </div>
     </div>
-    <dialog id="quick-open" aria-label="快速打开文件">
+    <dialog
+      id="quick-open"
+      data-i18n-label="quickOpen.title"
+      aria-label="快速打开文件"
+    >
       <input
         id="quick-open-input"
         type="text"
         role="combobox"
+        data-i18n-label="quickOpen.placeholder"
         aria-label="按文件名查找"
         aria-autocomplete="list"
         aria-expanded="true"
         aria-controls="quick-open-list"
+        data-i18n-placeholder="quickOpen.placeholder"
         placeholder="按文件名查找"
         autocomplete="off"
         spellcheck="false"
       />
-      <div id="quick-open-list" role="listbox" aria-label="匹配的文件"></div>
+      <div
+        id="quick-open-list"
+        role="listbox"
+        data-i18n-label="quickOpen.results"
+        aria-label="匹配的文件"
+      ></div>
       <p id="quick-open-note" hidden></p>
     </dialog>
     <dialog id="settings-dialog" aria-labelledby="settings-title">
-      <form id="model-form">
-        <h2 id="settings-title">设置</h2>
-        <h3>提交说明模型</h3>
-        <label
-          >服务商<select id="model-provider">
-            <option value="deepSeek">DeepSeek</option>
-            <option value="custom">自定义兼容接口</option>
-          </select></label
-        >
-        <label id="base-field" hidden
-          >API 基础地址<input
-            id="model-base"
-            type="url"
-            placeholder="https://example.com/v1"
-            spellcheck="false"
-        /></label>
-        <label
-          >模型<input
-            id="model-name"
-            required
-            autocomplete="off"
-            spellcheck="false"
-        /></label>
-        <label
-          >API Key<input
-            id="model-key"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-        /></label>
-        <p id="send-notice"></p>
-        <p id="model-error" class="form-error" role="alert" hidden></p>
-        <div class="dialog-actions">
-          <button id="clear-model" type="button" class="text-button" hidden>
-            移除配置
-          </button>
-          <button id="cancel-settings" type="button" class="quiet">取消</button>
-          <button id="save-model" type="submit" class="primary">
-            保存设置
-          </button>
+      <div class="settings">
+        <nav class="settings-nav">
+          <h2 id="settings-title" data-i18n="settings.title">设置</h2>
+          <div
+            role="tablist"
+            aria-orientation="vertical"
+            aria-labelledby="settings-title"
+          >
+            <button
+              type="button"
+              role="tab"
+              id="tab-general"
+              aria-controls="panel-general"
+              data-i18n="settings.general"
+            >
+              通用
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tab-appearance"
+              aria-controls="panel-appearance"
+              data-i18n="settings.appearance"
+            >
+              外观
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tab-editor"
+              aria-controls="panel-editor"
+              data-i18n="settings.editor"
+            >
+              编辑器
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tab-model"
+              aria-controls="panel-model"
+              data-i18n="settings.model"
+            >
+              提交说明
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tab-about"
+              aria-controls="panel-about"
+              data-i18n="settings.about"
+            >
+              关于
+            </button>
+          </div>
+        </nav>
+        <div class="settings-body">
+          <section
+            id="panel-general"
+            role="tabpanel"
+            aria-labelledby="tab-general"
+          >
+            <h3 data-i18n="settings.general">通用</h3>
+            <label class="setting-row">
+              <span data-i18n="settings.language">界面语言</span>
+              <select id="pref-locale">
+                <option value="system" data-i18n="settings.language.system">
+                  跟随系统
+                </option>
+                <option value="zh-CN">简体中文</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+            <p class="setting-hint" data-i18n="settings.language.hint">
+              也会改变菜单和 Git 操作的提示语言。
+            </p>
+          </section>
+          <section
+            id="panel-appearance"
+            role="tabpanel"
+            aria-labelledby="tab-appearance"
+            hidden
+          >
+            <h3 data-i18n="settings.appearance">外观</h3>
+            <fieldset class="setting-row">
+              <legend data-i18n="settings.theme">主题</legend>
+              <div class="segmented">
+                <label>
+                  <input type="radio" name="pref-theme" value="system" /><span
+                    data-i18n="settings.theme.system"
+                    >跟随系统</span
+                  >
+                </label>
+                <label>
+                  <input type="radio" name="pref-theme" value="light" /><span
+                    data-i18n="settings.theme.light"
+                    >浅色</span
+                  >
+                </label>
+                <label>
+                  <input type="radio" name="pref-theme" value="dark" /><span
+                    data-i18n="settings.theme.dark"
+                    >深色</span
+                  >
+                </label>
+              </div>
+            </fieldset>
+            <fieldset class="setting-block">
+              <legend data-i18n="settings.palette">配色</legend>
+              <div class="palettes">
+                <label class="palette-choice" data-palette-sample="paper">
+                  <input type="radio" name="pref-palette" value="paper" />
+                  <span class="palette-swatch" aria-hidden="true"
+                    ><i></i><i></i><i></i><i></i
+                  ></span>
+                  <span data-i18n="settings.palette.paper">纸张</span>
+                </label>
+                <label class="palette-choice" data-palette-sample="slate">
+                  <input type="radio" name="pref-palette" value="slate" />
+                  <span class="palette-swatch" aria-hidden="true"
+                    ><i></i><i></i><i></i><i></i
+                  ></span>
+                  <span data-i18n="settings.palette.slate">石板</span>
+                </label>
+                <label class="palette-choice" data-palette-sample="contrast">
+                  <input type="radio" name="pref-palette" value="contrast" />
+                  <span class="palette-swatch" aria-hidden="true"
+                    ><i></i><i></i><i></i><i></i
+                  ></span>
+                  <span data-i18n="settings.palette.contrast">高对比度</span>
+                </label>
+              </div>
+            </fieldset>
+            <label class="setting-row">
+              <span data-i18n="settings.fontSize">编辑器字号</span>
+              <select id="pref-font-size">
+                <option value="11">11</option>
+                <option value="12">12</option>
+                <option value="12.5">12.5</option>
+                <option value="13">13</option>
+                <option value="14">14</option>
+                <option value="15">15</option>
+                <option value="16">16</option>
+                <option value="18">18</option>
+              </select>
+            </label>
+          </section>
+          <section
+            id="panel-editor"
+            role="tabpanel"
+            aria-labelledby="tab-editor"
+            hidden
+          >
+            <h3 data-i18n="settings.editor">编辑器</h3>
+            <label class="setting-row">
+              <span>
+                <span data-i18n="settings.wrap">自动换行</span>
+                <small id="wrap-hint"></small>
+              </span>
+              <input id="pref-wrap" type="checkbox" class="switch" />
+            </label>
+            <label class="setting-row">
+              <span data-i18n="settings.tabSize">缩进宽度</span>
+              <select id="pref-tab-size">
+                <option value="2">2</option>
+                <option value="4">4</option>
+                <option value="8">8</option>
+              </select>
+            </label>
+            <p class="setting-hint" data-i18n="settings.tabSize.hint">
+              Tab 显示为几个空格宽。新加的缩进跟随文件已有的方式（Tab
+              或空格），没有缩进的文件用这个宽度的空格。
+            </p>
+          </section>
+          <section
+            id="panel-model"
+            role="tabpanel"
+            aria-labelledby="tab-model"
+            hidden
+          >
+            <form id="model-form">
+              <h3 data-i18n="settings.model.heading">提交说明模型</h3>
+              <label
+                ><span data-i18n="model.provider">服务商</span
+                ><select id="model-provider">
+                  <option value="deepSeek">DeepSeek</option>
+                  <option value="custom" data-i18n="model.custom">
+                    自定义兼容接口
+                  </option>
+                </select></label
+              >
+              <label id="base-field" hidden
+                ><span data-i18n="model.base">API 基础地址</span
+                ><input
+                  id="model-base"
+                  type="url"
+                  placeholder="https://example.com/v1"
+                  spellcheck="false"
+              /></label>
+              <label
+                ><span data-i18n="model.name">模型</span
+                ><input
+                  id="model-name"
+                  required
+                  autocomplete="off"
+                  spellcheck="false"
+              /></label>
+              <label
+                ><span data-i18n="model.key">API Key</span
+                ><input
+                  id="model-key"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+              /></label>
+              <p id="send-notice"></p>
+              <p id="model-error" class="form-error" role="alert" hidden></p>
+              <div class="dialog-actions">
+                <button
+                  id="clear-model"
+                  type="button"
+                  class="text-button"
+                  data-i18n="model.remove"
+                  hidden
+                >
+                  移除配置
+                </button>
+                <button
+                  id="cancel-settings"
+                  type="button"
+                  class="quiet"
+                  data-i18n="cancel"
+                >
+                  取消
+                </button>
+                <button
+                  id="save-model"
+                  type="submit"
+                  class="primary"
+                  data-i18n="model.save"
+                >
+                  保存设置
+                </button>
+              </div>
+            </form>
+          </section>
+          <section
+            id="panel-about"
+            role="tabpanel"
+            aria-labelledby="tab-about"
+            hidden
+          >
+            <div class="about">
+              <div class="paper-mark" aria-hidden="true">
+                <i></i><i></i><i></i>
+              </div>
+              <h3>Interline<span>行间</span></h3>
+              <p id="about-version"></p>
+              <p data-i18n="settings.about.summary">
+                浏览本地改动、编辑文本并提交推送的桌面应用。
+              </p>
+              <p class="about-credits" data-i18n="settings.about.credits">
+                基于 Tauri 与 CodeMirror 构建 · MIT 许可证
+              </p>
+            </div>
+          </section>
         </div>
-      </form>
+        <button
+          id="close-settings"
+          type="button"
+          class="settings-close"
+          data-i18n-label="settings.close"
+          aria-label="关闭"
+        >
+          ×
+        </button>
+      </div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

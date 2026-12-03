@@ -1,5 +1,6 @@
 import type { Change } from "./api";
-import { changeLabels } from "./api";
+import { changeLabel } from "./api";
+import { t, type MessageKey } from "./i18n";
 import { icon, type IconName } from "./dom";
 import { describe } from "./languages";
 
@@ -19,9 +20,9 @@ export interface Selection {
   set(paths: string[], included: boolean): void;
 }
 
-const refused: Partial<Record<Change["status"], string>> = {
-  U: "有未解决的冲突，请在终端处理后再提交",
-  N: "这是另一个 Git 仓库，不会随当前项目提交",
+const refused: Partial<Record<Change["status"], MessageKey>> = {
+  U: "tree.refuse.conflict",
+  N: "tree.refuse.nested",
 };
 
 export interface TreeOptions {
@@ -86,9 +87,9 @@ function checkbox(node: Node, options: TreeOptions, selection: Selection) {
   box.disabled = !!options.locked || !eligible.length;
   if (!eligible.length) {
     const status = options.changes[node.path]?.status;
-    box.title = (status && refused[status]) || "这里没有可以提交的文件";
+    box.title = t((status && refused[status]) || "tree.refuse.none");
   }
-  box.setAttribute("aria-label", "提交时包含 " + node.path);
+  box.setAttribute("aria-label", t("tree.include", { path: node.path }));
   box.onchange = () => selection.set(eligible, box.checked);
   return box;
 }
@@ -127,7 +128,7 @@ function row(node: Node, depth: number, open: boolean, options: TreeOptions) {
     const badge = document.createElement("span");
     badge.className = "tree-badge b-" + change.status;
     badge.textContent = change.status;
-    badge.title = changeLabels[change.status];
+    badge.title = changeLabel(change.status);
     item.append(badge);
   }
   item.onclick = () =>

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { t } from "./i18n";
 
 /** `N` is an untracked folder that is a Git repository of its own. */
 export type ChangeStatus = "A" | "M" | "D" | "R" | "U" | "N";
@@ -53,14 +54,8 @@ export interface FileListing {
 /** Matches `MAX_LISTED_FILES` in `src-tauri/src/workspace.rs`. */
 export const FILE_LIST_LIMIT = 50_000;
 
-export const changeLabels: Record<ChangeStatus, string> = {
-  A: "新增",
-  M: "修改",
-  D: "删除",
-  R: "重命名",
-  U: "冲突",
-  N: "嵌套仓库",
-};
+/** What a change status means, in the interface language. */
+export const changeLabel = (status: ChangeStatus) => t(`change.${status}`);
 
 export const emptySnapshot = (): Snapshot => ({
   branch: null,
@@ -119,4 +114,8 @@ export const api = {
   discardChange: (root: string, path: string) =>
     invoke<void>("discard_change", { root, path }),
   cancelOperation: () => invoke<void>("cancel_operation"),
+  /** The system's preferred language, such as "zh-Hans-CN". */
+  systemLocale: () => invoke<string>("system_locale"),
+  /** Sets the language of backend messages and of the menu bar. */
+  setLocale: (locale: string) => invoke<void>("set_locale", { locale }),
 };

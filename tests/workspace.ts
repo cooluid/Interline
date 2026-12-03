@@ -48,6 +48,10 @@ let prompts = 0;
 const calls: { command: string; args: Record<string, unknown> }[] = [];
 const failures = new Map<string, string>();
 const warnings = new Map<string, string>();
+/** The system language the fake backend reports: `?locale=en-US` overrides it. */
+const systemLocale = options.get("locale") ?? "zh-Hans-CN";
+/** Every language the interface asked the backend for, in order. */
+const locales: string[] = [];
 /** Files stored in another encoding: how they read in each encoding that can read them. */
 const encoded = new Map<
   string,
@@ -83,6 +87,8 @@ const fixture = {
   changed: () => emit("workspace-changed", root),
   answerConfirm: (answer: boolean) => void (confirmAnswer = answer),
   prompts: () => prompts,
+  /** Languages the interface set on the backend, in order. */
+  locales: () => [...locales],
   /** Commands received, without the read-only ones. */
   calls: () => calls.map((c) => c.command),
   lastCall: (command: string) =>
@@ -135,7 +141,11 @@ mockIPC(
   (command, args) => {
     const input = args as Record<string, unknown>;
     const path = input.path as string;
-    if (!/^(read_|list_|open_|plugin:event)/.test(command))
+    if (
+      !/^(read_|list_|open_|plugin:event|plugin:app|system_locale|set_locale)/.test(
+        command,
+      )
+    )
       calls.push({ command, args: input });
     switch (command) {
       case "get_model_settings":
@@ -269,6 +279,13 @@ mockIPC(
         held = undefined;
         return null;
       case "plugin:window|destroy":
+        return null;
+      case "plugin:app|version":
+        return "0.1.6";
+      case "system_locale":
+        return systemLocale;
+      case "set_locale":
+        locales.push(input.locale as string);
         return null;
       case "plugin:dialog|message": {
         prompts++;

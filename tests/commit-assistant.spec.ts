@@ -35,6 +35,12 @@ test("首次生成明确同意服务地址，只发勾选项，结果可以编�
 test("设置快捷键支持更新与移除配置，设置操作不发送代码", async ({ page }) => {
   await openFixture(page, "?model");
   await page.keyboard.press((await modifier(page)) + "+,");
+  // Settings open where the user last was: the General section the first time.
+  await expect(page.getByRole("tab", { name: "通用" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("tab", { name: "提交说明" }).click();
   await expect(page.locator("#model-key")).toHaveValue("");
   await page.getByLabel("模型", { exact: true }).fill("other");
   await page.getByRole("button", { name: "保存设置" }).click();

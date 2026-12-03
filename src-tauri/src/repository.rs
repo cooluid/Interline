@@ -11,7 +11,11 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub const CANCELLED: &str = "操作已取消";
+/// The error of a cancelled operation. The interface recognises a cancellation by this exact
+/// text (`CANCELLED` in `src/operations.ts`).
+pub fn cancelled() -> &'static str {
+    tr!("操作已取消", "Operation cancelled")
+}
 /// Long enough for slow hooks and networks; the user can cancel sooner.
 const TIME_LIMIT: Duration = Duration::from_secs(600);
 /// How long to keep reading output once the command has exited. A program it left running,
@@ -75,12 +79,23 @@ impl<'a> Repo<'a> {
     fn git_dir(&self) -> Result<PathBuf, String> {
         self.value(&["rev-parse", "--absolute-git-dir"])?
             .map(PathBuf::from)
-            .ok_or_else(|| "无法找到仓库的 .git 目录".into())
+            .ok_or_else(|| {
+                tr!(
+                    "无法找到仓库的 .git 目录",
+                    "Couldn't find the repository's .git folder"
+                )
+                .into()
+            })
     }
 
     fn branch(&self, action: &str) -> Result<String, String> {
         self.value(&["symbolic-ref", "--short", "-q", "HEAD"])?
-            .ok_or_else(|| format!("{action}失败：当前没有检出分支（处于分离 HEAD 状态）"))
+            .ok_or_else(|| {
+                tr!(
+                    format!("{action}失败：当前没有检出分支（处于分离 HEAD 状态）"),
+                    format!("{action} failed: no branch is checked out (HEAD is detached)")
+                )
+            })
     }
 
     /// The remote and remote ref that `branch` tracks, if any.
@@ -122,7 +137,7 @@ pub fn run_cancellable(
     limit: Duration,
 ) -> Result<Output, String> {
     if cancel.load(Ordering::Relaxed) {
-        return Err(CANCELLED.into());
+        return Err(cancelled().into());
     }
     command
         .stdin(if input.is_some() {
@@ -138,7 +153,8 @@ pub fn run_cancellable(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command.spawn().map_err(io_error("无法运行 Git"))?;
+    let cannot_run = io_error(tr!("无法运行 Git", "Couldn't run Git"));
+    let mut child = command.spawn().map_err(&cannot_run)?;
     if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
         thread::spawn(move || {
             let _ = stdin.write_all(&bytes);
@@ -148,16 +164,20 @@ pub fn run_cancellable(
     let stderr = Pipe::read(child.stderr.take());
     let started = Instant::now();
     let status = loop {
-        if let Some(status) = child.try_wait().map_err(io_error("无法运行 Git"))? {
+        if let Some(status) = child.try_wait().map_err(&cannot_run)? {
             break status;
         }
         if cancel.load(Ordering::Relaxed) {
             terminate(&mut child);
-            return Err(CANCELLED.into());
+            return Err(cancelled().into());
         }
         if started.elapsed() > limit {
             terminate(&mut child);
-            return Err("Git 操作超时，已停止".into());
+            return Err(tr!(
+                "Git 操作超时，已停止",
+                "The Git operation took too long and was stopped"
+            )
+            .into());
         }
         thread::sleep(Duration::from_millis(40));
     };
@@ -263,16 +283,28 @@ fn explain(action: &str, out: &Output) -> String {
     let lower = text.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
     let hint = if has(&["please tell me who you are", "author identity unknown"]) {
-        Some("还没有设置 Git 的用户名和邮箱。请在终端运行 git config --global user.name \"名字\" 和 git config --global user.email \"邮箱\"。")
+        Some(tr!(
+            "还没有设置 Git 的用户名和邮箱。请在终端运行 git config --global user.name \"名字\" 和 git config --global user.email \"邮箱\"。",
+            "Git doesn't have your name and email yet. In a terminal, run git config --global user.name \"Your Name\" and git config --global user.email \"you@example.com\"."
+        ))
     } else if has(&["not possible to fast-forward"]) {
-        Some("本地和远程各有新的提交，无法直接快进。请在终端合并或变基后再继续。")
+        Some(tr!(
+            "本地和远程各有新的提交，无法直接快进。请在终端合并或变基后再继续。",
+            "The local branch and the remote both have new commits, so a fast-forward isn't possible. Merge or rebase in a terminal, then continue."
+        ))
     } else if has(&[
         "would be overwritten by merge",
         "untracked working tree files would be overwritten",
     ]) {
-        Some("拉取会覆盖本地尚未提交的改动。请先提交或放弃这些文件，再拉取。")
+        Some(tr!(
+            "拉取会覆盖本地尚未提交的改动。请先提交或放弃这些文件，再拉取。",
+            "Pulling would overwrite local changes that aren't committed yet. Commit or discard those files first, then pull."
+        ))
     } else if has(&["[rejected]", "non-fast-forward", "fetch first"]) {
-        Some("远程有本地还没有的提交，请先拉取。")
+        Some(tr!(
+            "远程有本地还没有的提交，请先拉取。",
+            "The remote has commits that you don't have locally. Pull first."
+        ))
     } else if has(&[
         "terminal prompts disabled",
         "could not read username",
@@ -281,7 +313,10 @@ fn explain(action: &str, out: &Output) -> String {
         "permission denied (publickey",
         "host key verification failed",
     ]) {
-        Some("远程仓库需要认证。请先确认在终端里能正常运行 git push 和 git pull，例如配置凭据管理器或 SSH 密钥。")
+        Some(tr!(
+            "远程仓库需要认证。请先确认在终端里能正常运行 git push 和 git pull，例如配置凭据管理器或 SSH 密钥。",
+            "The remote repository requires authentication. First make sure git push and git pull work in a terminal, for example by setting up a credential manager or an SSH key."
+        ))
     } else if has(&[
         "could not resolve host",
         "connection timed out",
@@ -289,12 +324,18 @@ fn explain(action: &str, out: &Output) -> String {
         "connection refused",
         "failed to connect",
     ]) {
-        Some("无法连接远程仓库，请检查网络。")
+        Some(tr!(
+            "无法连接远程仓库，请检查网络。",
+            "Can't connect to the remote repository. Check your network connection."
+        ))
     } else {
         None
     };
     if let Some(hint) = hint {
-        return format!("{action}失败：{hint}");
+        return tr!(
+            format!("{action}失败：{hint}"),
+            format!("{action} failed: {hint}")
+        );
     }
     let lines: Vec<&str> = text
         .lines()
@@ -303,9 +344,12 @@ fn explain(action: &str, out: &Output) -> String {
         .collect();
     let detail = lines[lines.len().saturating_sub(12)..].join("\n");
     if detail.is_empty() {
-        format!("{action}失败")
+        tr!(format!("{action}失败"), format!("{action} failed"))
     } else {
-        format!("{action}失败：{detail}")
+        tr!(
+            format!("{action}失败：{detail}"),
+            format!("{action} failed: {detail}")
+        )
     }
 }
 
@@ -341,8 +385,13 @@ fn expand(snapshot: &workspace::Snapshot, selected: &[String]) -> Result<Vec<Str
             continue;
         };
         match change.status {
-            Status::Conflicted => return Err(format!("“{path}”有未解决的冲突，请在终端处理")),
-            Status::Nested => return Err(format!("“{path}”是另一个 Git 仓库，请在终端处理")),
+            Status::Conflicted => return Err(unresolved(path)),
+            Status::Nested => {
+                return Err(tr!(
+                    format!("“{path}”是另一个 Git 仓库，请在终端处理"),
+                    format!("\"{path}\" is a separate Git repository. Handle it in a terminal.")
+                ))
+            }
             _ => {}
         }
         for candidate in std::iter::once(path).chain(
@@ -358,9 +407,20 @@ fn expand(snapshot: &workspace::Snapshot, selected: &[String]) -> Result<Vec<Str
         }
     }
     if paths.is_empty() {
-        return Err("选中的文件已经没有改动".into());
+        return Err(tr!(
+            "选中的文件已经没有改动",
+            "The selected files no longer have changes"
+        )
+        .into());
     }
     Ok(paths)
+}
+
+fn unresolved(path: &str) -> String {
+    tr!(
+        format!("“{path}”有未解决的冲突，请在终端处理"),
+        format!("\"{path}\" has unresolved conflicts. Resolve them in a terminal.")
+    )
 }
 
 struct SelectedIndex {
@@ -378,7 +438,7 @@ fn preview_options(repo: &Repo, paths: &[String], scratch: &Path) -> Result<Vec<
     let local = workspace::untrusted_filters(repo.root)?;
     if !local.is_empty() {
         let attrs = repo.check(
-            "检查文件过滤器",
+            tr!("检查文件过滤器", "Checking file filters"),
             &["check-attr", "-z", "--stdin", "filter"],
             Some(pathspec(paths)),
             &[],
@@ -389,9 +449,11 @@ fn preview_options(repo: &Repo, paths: &[String], scratch: &Path) -> Result<Vec<
             .step_by(3)
             .any(|name| local.iter().any(|f| f.as_bytes() == name))
         {
-            return Err(
-                "所选文件使用仓库自定义的内容过滤器，无法只读生成说明；请手写提交信息。".into(),
-            );
+            return Err(tr!(
+                "所选文件使用仓库自定义的内容过滤器，无法只读生成说明；请手写提交信息。",
+                "The selected files use a content filter defined by the repository, so a message can't be generated without running it. Write the commit message yourself."
+            )
+            .into());
         }
     }
     options.extend(workspace::filter_overrides(&local));
@@ -402,14 +464,18 @@ impl SelectedIndex {
     fn prepare(repo: &Repo, selected: &[String], preview: bool) -> Result<Self, String> {
         let git_dir = repo.git_dir()?;
         if in_progress(&git_dir) {
-            return Err("仓库正在合并、变基或拣选，请在终端完成后再提交".into());
+            return Err(tr!(
+                "仓库正在合并、变基或拣选，请在终端完成后再提交",
+                "A merge, rebase or cherry-pick is in progress. Finish it in a terminal, then commit."
+            )
+            .into());
         }
         let snapshot = workspace::snapshot(repo.root, true)?;
         let paths = expand(&snapshot, selected)?;
         let base = match repo.value(&["rev-parse", "--verify", "-q", "HEAD^{tree}"])? {
             Some(tree) => tree,
             None => String::from_utf8_lossy(&repo.check(
-                "读取空目录树",
+                tr!("读取空目录树", "Reading the empty tree"),
                 &["hash-object", "-t", "tree", "--stdin"],
                 None,
                 &[],
@@ -420,7 +486,10 @@ impl SelectedIndex {
         let scratch = tempfile::Builder::new()
             .prefix("interline-")
             .tempdir_in(git_dir)
-            .map_err(io_error("无法准备所选改动"))?;
+            .map_err(io_error(tr!(
+                "无法准备所选改动",
+                "Couldn't prepare the selected changes"
+            )))?;
         let index = scratch.path().join("index");
         let env: Env = &[("GIT_INDEX_FILE", index.as_os_str())];
         let options = if preview {
@@ -430,7 +499,7 @@ impl SelectedIndex {
         };
         let options: Vec<&str> = options.iter().map(String::as_str).collect();
         repo.check(
-            "准备所选改动",
+            tr!("准备所选改动", "Preparing the selected changes"),
             &[options.as_slice(), &["read-tree", &base]].concat(),
             None,
             env,
@@ -450,7 +519,8 @@ impl SelectedIndex {
                 &["update-index", "--force-remove", "-z", "--stdin"],
             ]
             .concat();
-            repo.check("读取所选删除", &args, Some(pathspec(&remove)), env)?;
+            let action = tr!("读取所选删除", "Reading the selected deletions");
+            repo.check(action, &args, Some(pathspec(&remove)), env)?;
         }
         if !add.is_empty() {
             let args = [
@@ -459,7 +529,8 @@ impl SelectedIndex {
                 &FROM_STDIN,
             ]
             .concat();
-            repo.check("读取所选改动", &args, Some(pathspec(&add)), env)?;
+            let action = tr!("读取所选改动", "Reading the selected changes");
+            repo.check(action, &args, Some(pathspec(&add)), env)?;
         }
         Ok(Self {
             scratch,
@@ -475,7 +546,7 @@ impl SelectedIndex {
 pub fn commit(repo: &Repo, selected: &[String], message: &str) -> Result<Option<String>, String> {
     let message = message.trim();
     if message.is_empty() {
-        return Err("请填写提交信息".into());
+        return Err(tr!("请填写提交信息", "Enter a commit message").into());
     }
     let prepared = SelectedIndex::prepare(repo, selected, false)?;
     let index = prepared.scratch.path().join("index");
@@ -485,7 +556,11 @@ pub fn commit(repo: &Repo, selected: &[String], message: &str) -> Result<Option<
         .status
         .success()
     {
-        return Err("选中的文件与上次提交相同，没有可提交的内容".into());
+        return Err(tr!(
+            "选中的文件与上次提交相同，没有可提交的内容",
+            "The selected files match the last commit, so there's nothing to commit"
+        )
+        .into());
     }
     let head = || {
         repo.steady()
@@ -493,26 +568,42 @@ pub fn commit(repo: &Repo, selected: &[String], message: &str) -> Result<Option<
     };
     let before = head()?;
     let mut problems = Vec::new();
-    if let Err(error) = repo.check("提交", &["commit", "-q", "-m", message], None, env) {
+    let action = tr!("提交", "Commit");
+    if let Err(error) = repo.check(action, &["commit", "-q", "-m", message], None, env) {
         // The post-commit hook runs once the commit exists, so stopping Git there still
         // leaves a commit behind.
         if head()? == before {
             return Err(error);
         }
-        problems.push(if error == CANCELLED {
-            "提交后运行的 post-commit hook 被取消了".to_owned()
+        problems.push(if error == cancelled() {
+            tr!(
+                "提交后运行的 post-commit hook 被取消了",
+                "the post-commit hook was cancelled"
+            )
+            .to_owned()
         } else {
             error
         });
     }
     // The commit exists now, so report what follows as a warning, not as a failed commit.
     if let Err(reason) = sync_index(repo, &prepared.paths) {
-        problems.push(format!(
-            "{reason}。这些文件在暂存区里仍是提交前的内容，\
-             可以在终端对它们运行 git reset -q -- <文件>，让暂存区与新提交一致"
+        problems.push(tr!(
+            format!(
+                "{reason}。这些文件在暂存区里仍是提交前的内容，\
+                 可以在终端对它们运行 git reset -q -- <文件>，让暂存区与新提交一致"
+            ),
+            format!(
+                "{reason}. The index still has these files as they were before the commit. \
+                 To match it to the new commit, run git reset -q -- <file> on them in a terminal"
+            )
         ));
     }
-    Ok((!problems.is_empty()).then(|| format!("提交已完成，但{}。", problems.join("；"))))
+    Ok((!problems.is_empty()).then(|| {
+        tr!(
+            format!("提交已完成，但{}。", problems.join("；")),
+            format!("The commit was made, but {}.", problems.join("; "))
+        )
+    }))
 }
 
 /// Brings the user's index in line with the new commit for exactly these paths. It cannot be
@@ -530,11 +621,16 @@ fn sync_index(repo: &Repo, paths: &[String]) -> Result<(), String> {
             return Ok(());
         }
         let locked = String::from_utf8_lossy(&out.stderr).contains("index.lock");
+        // In lower case, as the reason follows "but" in the warning that `commit` returns.
         if !locked {
-            return Err(explain("更新暂存区", &out));
+            return Err(explain(tr!("更新暂存区", "updating the index"), &out));
         }
         if attempt == ATTEMPTS {
-            return Err("暂存区被其他 Git 程序占用（.git/index.lock）".into());
+            return Err(tr!(
+                "暂存区被其他 Git 程序占用（.git/index.lock）",
+                "the index is locked by another Git process (.git/index.lock)"
+            )
+            .into());
         }
         thread::sleep(Duration::from_millis(150) * attempt);
     }
@@ -546,7 +642,7 @@ pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String
     let index = prepared.scratch.path().join("index");
     let env: Env = &[("GIT_INDEX_FILE", index.as_os_str())];
     let changed = repo.check(
-        "核对所选文件",
+        tr!("核对所选文件", "Checking the selected files"),
         &[
             "diff",
             "--cached",
@@ -566,8 +662,13 @@ pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String
         .filter(|p| !p.is_empty())
         .any(|p| !allowed.contains(p))
     {
-        return Err("文件结构变化还涉及其他路径，请一并勾选相关的新增或删除文件后再生成。".into());
+        return Err(tr!(
+            "文件结构变化还涉及其他路径，请一并勾选相关的新增或删除文件后再生成。",
+            "These changes to the file layout also involve other paths. Select the related added or deleted files as well, then generate again."
+        )
+        .into());
     }
+    let unreadable = io_error(tr!("无法读取所选差异", "Couldn't read the selected diff"));
     let mut child = workspace::command(repo.root)?
         .env("GIT_INDEX_FILE", index)
         .args([
@@ -587,7 +688,7 @@ pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(io_error("无法读取所选差异"))?;
+        .map_err(&unreadable)?;
     let mut bytes = Vec::new();
     let result = child
         .stdout
@@ -598,40 +699,62 @@ pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String
     if result.is_err() || bytes.len() > LIMIT {
         let _ = child.kill();
     }
-    let status = child.wait().map_err(io_error("无法读取所选差异"))?;
-    result.map_err(io_error("无法读取所选差异"))?;
+    let status = child.wait().map_err(&unreadable)?;
+    result.map_err(&unreadable)?;
     if bytes.len() > LIMIT {
-        return Err("所选差异超过 96 KiB，请减少勾选文件或手写提交说明。".into());
+        return Err(tr!(
+            "所选差异超过 96 KiB，请减少勾选文件或手写提交说明。",
+            "The selected diff is larger than 96 KiB. Select fewer files or write the commit message yourself."
+        )
+        .into());
     }
     if !status.success() {
-        return Err("无法读取所选文件的差异".into());
+        return Err(tr!(
+            "无法读取所选文件的差异",
+            "Couldn't read the diff of the selected files"
+        )
+        .into());
     }
     if bytes.is_empty() {
-        return Err("所选文件没有可生成说明的差异".into());
+        return Err(tr!(
+            "所选文件没有可生成说明的差异",
+            "The selected files have no differences to describe"
+        )
+        .into());
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Pushes the current branch to its upstream, or publishes it when it has none.
 pub fn push(repo: &Repo) -> Result<(), String> {
-    let branch = repo.branch("推送")?;
+    let action = tr!("推送", "Push");
+    let branch = repo.branch(action)?;
     if let Some((remote, merge)) = repo.upstream(&branch)? {
-        return repo.network("推送", &["push", &remote, &format!("HEAD:{merge}")]);
+        return repo.network(action, &["push", &remote, &format!("HEAD:{merge}")]);
     }
-    let names = repo.check("推送", &["remote"], None, &[])?;
-    let remote =
-        workspace::publish_remote(&names).map_err(|reason| format!("推送失败：{reason}"))?;
+    let names = repo.check(action, &["remote"], None, &[])?;
+    let remote = workspace::publish_remote(&names).map_err(|reason| {
+        tr!(
+            format!("推送失败：{reason}"),
+            format!("Push failed: {reason}")
+        )
+    })?;
     let target = format!("HEAD:refs/heads/{branch}");
-    repo.network("推送", &["push", "-u", &remote, &target])
+    repo.network(action, &["push", "-u", &remote, &target])
 }
 
 /// Fetches the upstream and fast-forwards to it; never creates a merge or rebases.
 pub fn pull(repo: &Repo) -> Result<(), String> {
-    let branch = repo.branch("拉取")?;
+    let action = tr!("拉取", "Pull");
+    let branch = repo.branch(action)?;
     if repo.upstream(&branch)?.is_none() {
-        return Err("拉取失败：当前分支还没有对应的远程分支。推送一次即可建立关联。".into());
+        return Err(tr!(
+            "拉取失败：当前分支还没有对应的远程分支。推送一次即可建立关联。",
+            "Pull failed: The current branch has no remote branch yet. Push once to link them."
+        )
+        .into());
     }
-    repo.network("拉取", &["pull", "--ff-only", "--no-rebase"])
+    repo.network(action, &["pull", "--ff-only", "--no-rebase"])
 }
 
 /// Restores one changed file to HEAD. The current work-tree copy goes to `trash` first,
@@ -641,13 +764,14 @@ pub fn discard(
     path: &str,
     trash: &dyn Fn(&Path) -> io::Result<()>,
 ) -> Result<(), String> {
+    let action = tr!("放弃", "Discard");
     let snapshot = workspace::snapshot(repo.root, true)?;
-    let change = snapshot
-        .changes
-        .get(path)
-        .ok_or("放弃失败：这个文件已经没有改动")?;
+    let change = snapshot.changes.get(path).ok_or(tr!(
+        "放弃失败：这个文件已经没有改动",
+        "Discard failed: this file no longer has changes"
+    ))?;
     if change.status == Status::Conflicted {
-        return Err(format!("“{path}”有未解决的冲突，请在终端处理"));
+        return Err(unresolved(path));
     }
     let paths = expand(&snapshot, &[path.to_owned()])?;
     let mut present = Vec::new();
@@ -655,14 +779,23 @@ pub fn discard(
         let full = workspace::local_path(repo.root, p)?;
         match std::fs::symlink_metadata(&full) {
             Ok(meta) if meta.is_dir() => {
-                return Err("放弃失败：不支持文件夹或子模块".into());
+                return Err(tr!(
+                    "放弃失败：不支持文件夹或子模块",
+                    "Discard failed: folders and submodules aren't supported"
+                )
+                .into());
             }
             Ok(_) => present.push(full),
             Err(_) => {}
         }
     }
     for full in present {
-        trash(&full).map_err(|e| format!("无法移到废纸篓：{e}"))?;
+        trash(&full).map_err(|e| {
+            tr!(
+                format!("无法移到废纸篓：{e}"),
+                format!("Couldn't move to the Trash: {e}")
+            )
+        })?;
     }
     let (mut restore, mut untrack) = (Vec::new(), Vec::new());
     for p in paths {
@@ -690,7 +823,7 @@ pub fn discard(
             &FROM_STDIN,
         ]
         .concat();
-        repo.check("放弃", &args, Some(pathspec(&restore)), &[])?;
+        repo.check(action, &args, Some(pathspec(&restore)), &[])?;
     }
     if !untrack.is_empty() {
         let args = [
@@ -698,7 +831,7 @@ pub fn discard(
             &FROM_STDIN,
         ]
         .concat();
-        repo.check("放弃", &args, Some(pathspec(&untrack)), &[])?;
+        repo.check(action, &args, Some(pathspec(&untrack)), &[])?;
     }
     Ok(())
 }
@@ -1105,6 +1238,29 @@ mod tests {
     }
 
     #[test]
+    fn explains_failures_in_english() {
+        use crate::i18n::in_english;
+        let (_f, mine, other) = remote_pair();
+        change_and_commit(&other, "b.txt", "theirs\n");
+        with_repo(&other, push).unwrap();
+        write(&mine, "c.txt", "mine\n");
+        let empty = in_english(|| with_repo(&mine, |r| commit(r, &paths(&["c.txt"]), " ")));
+        assert_eq!(empty.unwrap_err(), "Enter a commit message");
+        git(&mine, &["add", "c.txt"]);
+        git(&mine, &["commit", "-q", "-m", "c.txt"]);
+        let error = in_english(|| with_repo(&mine, push)).unwrap_err();
+        assert_eq!(
+            error,
+            "Push failed: The remote has commits that you don't have locally. Pull first."
+        );
+        let error = in_english(|| with_repo(&mine, pull)).unwrap_err();
+        assert!(
+            error.starts_with("Pull failed: The local branch"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn explains_pulls_that_would_overwrite_local_edits() {
         let (_f, mine, other) = remote_pair();
         change_and_commit(&other, "a.txt", "theirs\n");
@@ -1214,7 +1370,7 @@ mod tests {
         });
         let started = Instant::now();
         let result = run_cancellable(sleeper(), None, &cancel, TIME_LIMIT);
-        assert_eq!(result.unwrap_err(), CANCELLED);
+        assert_eq!(result.unwrap_err(), cancelled());
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
@@ -1249,7 +1405,7 @@ mod tests {
             flag.store(true, Ordering::Relaxed);
         });
         let result = run_cancellable(command, None, &cancel, TIME_LIMIT);
-        assert_eq!(result.unwrap_err(), CANCELLED);
+        assert_eq!(result.unwrap_err(), cancelled());
         let pid: libc::pid_t = fs::read_to_string(&pid_file)
             .unwrap()
             .trim()
@@ -1305,7 +1461,7 @@ mod tests {
         write(&f.root, "a.txt", "a2\n");
         let started = Instant::now();
         let error = commit_cancelled_in(&f.root, "pre-commit").unwrap_err();
-        assert_eq!(error, CANCELLED);
+        assert_eq!(error, cancelled());
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(git(&f.root, &["log", "-1", "--format=%s"]), "initial");
         assert_eq!(status(&f.root), "M a.txt");

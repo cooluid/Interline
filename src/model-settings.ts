@@ -1,5 +1,7 @@
 import { api, type ModelSettings } from "./api";
 import { button, el } from "./dom";
+import { t } from "./i18n";
+import type { Section, SettingsDialog } from "./settings-dialog";
 
 const deepSeek = {
   provider: "deepSeek",
@@ -9,14 +11,16 @@ const deepSeek = {
 const input = (id: string) => el<HTMLInputElement>(id);
 const cleanBase = (url: string) => url.trim().replace(/\/+$/, "");
 
+/** The commit message model section of the settings window. */
 export class ModelSettingsDialog {
-  private readonly dialog = el<HTMLDialogElement>("settings-dialog");
+  private readonly dialog: HTMLDialogElement;
   private readonly provider = el<HTMLSelectElement>("model-provider");
   private current: ModelSettings | null = null;
   private result: ModelSettings | null = null;
   private saving = false;
 
-  constructor() {
+  constructor(private readonly settings: SettingsDialog) {
+    this.dialog = settings.dialog;
     this.provider.onchange = () => this.selectProvider();
     input("model-base").oninput = () => this.updateNotice();
     button("cancel-settings").onclick = () => this.dialog.close();
@@ -36,9 +40,14 @@ export class ModelSettingsDialog {
     return this.dialog.open;
   }
 
+  /**
+   * Opens the settings window with `current` in the model form, at `section`. Resolves when
+   * the window closes, to the model settings saved meanwhile, if any.
+   */
   edit(
     current: ModelSettings | null,
     generate: boolean,
+    section: Section | "last" = "model",
   ): Promise<ModelSettings | null> {
     if (this.open) return Promise.resolve(null);
     this.current = current;
@@ -47,7 +56,9 @@ export class ModelSettingsDialog {
     this.selectProvider();
     el("model-error").hidden = true;
     button("clear-model").hidden = !current;
-    button("save-model").textContent = generate ? "保存并生成" : "保存设置";
+    button("save-model").textContent = generate
+      ? t("model.saveAndGenerate")
+      : t("model.save");
     const done = new Promise<ModelSettings | null>((resolve) => {
       this.dialog.addEventListener(
         "close",
@@ -58,7 +69,7 @@ export class ModelSettingsDialog {
         { once: true },
       );
     });
-    this.dialog.showModal();
+    this.settings.show(section);
     return done;
   }
 
@@ -83,10 +94,11 @@ export class ModelSettingsDialog {
       this.current?.baseUrl === base;
     input("model-key").required = !keep;
     input("model-key").placeholder = keep
-      ? "已保存 · 留空沿用"
-      : "输入该服务的 API Key";
-    el("send-notice").textContent =
-      `点击生成时，所选文件的磁盘差异将发送到 ${base || "填写的服务地址"}。API Key 保存在系统凭据库。`;
+      ? t("model.keyKept")
+      : t("model.keyNeeded");
+    el("send-notice").textContent = t("model.notice", {
+      base: base || t("model.noticeNoBase"),
+    });
   }
 
   private async write(remove: boolean) {

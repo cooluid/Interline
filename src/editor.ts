@@ -30,6 +30,7 @@ import {
   bracketMatching,
   foldGutter,
   foldKeymap,
+  indentUnit,
 } from "@codemirror/language";
 import {
   gotoLine,
@@ -41,10 +42,12 @@ import {
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { tags } from "@lezer/highlight";
 import { unifiedMergeView } from "@codemirror/merge";
+import { currentLocale, t } from "./i18n";
 import { languageSupport } from "./languages";
+import { preferences, updatePreferences } from "./preferences";
 
 /** Chinese text for CodeMirror's own panels, gutters and screen reader messages. */
-const phrases = EditorState.phrases.of({
+const chinesePhrases = EditorState.phrases.of({
   Find: "查找",
   Replace: "替换",
   next: "下一个",
@@ -73,25 +76,83 @@ const phrases = EditorState.phrases.of({
   "Selection deleted": "已删除选中内容",
 });
 
-/** Word wrap is one setting for every file, kept between launches. */
-const WRAP_KEY = "interline.wrap";
+/**
+ * Parts of an editor state that follow the settings: word wrap, tab width and indent, and
+ * the language of CodeMirror's own text. Each lives in a compartment so it can change in
+ * place, without losing the document's undo history.
+ */
 const wrapping = new Compartment();
-const wrapped = EditorView.lineWrapping;
-const unwrapped: Extension = [];
-let wrapLines = localStorage.getItem(WRAP_KEY) === "on";
-const currentWrap = () => (wrapLines ? wrapped : unwrapped);
+const indentation = new Compartment();
+const wording = new Compartment();
+let version = 0;
 
-/** Brings a state made before word wrap was last switched up to date. */
-export function withCurrentWrap(state: EditorState) {
-  return wrapping.get(state) === currentWrap()
-    ? state
-    : state.update({ effects: wrapping.reconfigure(currentWrap()) }).state;
+/** Call when word wrap, the tab size or the interface language changed. */
+export function editorSettingsChanged() {
+  version++;
+}
+/** Increases with every settings change, so a state can tell that it is out of date. */
+export function settingsVersion() {
+  return version;
 }
 
-const toggleWordWrap: Command = (view) => {
-  wrapLines = !wrapLines;
-  localStorage.setItem(WRAP_KEY, wrapLines ? "on" : "off");
-  view.dispatch({ effects: wrapping.reconfigure(currentWrap()) });
+function wrapExtension(): Extension {
+  return preferences().wrap ? EditorView.lineWrapping : [];
+}
+function indentExtension(lines: Iterable<string>): Extension {
+  const { tabSize } = preferences();
+  return [
+    EditorState.tabSize.of(tabSize),
+    indentUnit.of(detectIndent(lines, tabSize)),
+  ];
+}
+function wordingExtension(): Extension {
+  return currentLocale() === "zh-CN" ? chinesePhrases : [];
+}
+
+function settingsExtensions(lines: Iterable<string>): Extension {
+  return [
+    wrapping.of(wrapExtension()),
+    indentation.of(indentExtension(lines)),
+    wording.of(wordingExtension()),
+  ];
+}
+
+/** Effects that bring a state's settings up to date. */
+export function settingsEffects(doc: Text) {
+  return [
+    wrapping.reconfigure(wrapExtension()),
+    indentation.reconfigure(indentExtension(doc.iterLines())),
+    wording.reconfigure(wordingExtension()),
+  ];
+}
+
+/**
+ * The indent a file already uses, as VS Code detects it: tabs, or two or four spaces. A file
+ * without indented lines gets `tabSize` spaces.
+ */
+export function detectIndent(lines: Iterable<string>, tabSize: number) {
+  let tabs = 0;
+  let spaced = 0;
+  let twos = 0;
+  let seen = 0;
+  for (const line of lines) {
+    if (++seen > 2000) break;
+    const lead = /^[ \t]*/.exec(line)![0];
+    // Skip lines without indent, blank lines, and the one-space lines of doc comments.
+    if (!lead || lead.length === line.length || lead === " ") continue;
+    if (lead[0] === "\t") tabs++;
+    else {
+      spaced++;
+      if (lead.length % 4 === 2) twos++;
+    }
+  }
+  if (tabs > spaced) return "\t";
+  if (!spaced) return " ".repeat(tabSize);
+  return twos * 10 >= spaced ? "  " : "    ";
+}
+
+const toggleWordWrap: Command = () => {
+  updatePreferences({ wrap: !preferences().wrap });
   return true;
 };
 
@@ -133,7 +194,7 @@ function foldMarker(open: boolean) {
   const marker = document.createElement("span");
   marker.className = open ? "fold-open" : "fold-closed";
   marker.textContent = open ? "⌄" : "›";
-  marker.title = open ? "折叠" : "展开";
+  marker.title = open ? t("fold") : t("unfold");
   return marker;
 }
 
@@ -198,7 +259,6 @@ const colors = HighlightStyle.define([
 /** What the editing and the comparison view share, so both keep the same layout and keys. */
 export async function fileExtensions(path: string): Promise<Extension> {
   return [
-    phrases,
     lineNumbers(),
     foldGutter({ markerDOM: foldMarker }),
     drawSelection(),
@@ -207,7 +267,6 @@ export async function fileExtensions(path: string): Promise<Extension> {
     highlightSelectionMatches(),
     syntaxHighlighting(colors),
     await languageSupport(path),
-    EditorState.tabSize.of(4),
     // Multiple cursors as in VS Code: Alt+click adds one, Shift+Alt+drag selects a column.
     EditorState.allowMultipleSelections.of(true),
     EditorView.clickAddsSelectionRange.of((event) => event.altKey),
@@ -235,7 +294,7 @@ export function editableState(
     doc: text,
     extensions: [
       extensions,
-      wrapping.of(currentWrap()),
+      settingsExtensions(text.split("\n", 2001)),
       EditorState.lineSeparator.of(separator),
       history(),
       keymap.of([...historyKeymap, indentWithTab]),
@@ -255,7 +314,7 @@ export function comparisonState(
     doc,
     extensions: [
       extensions,
-      wrapping.of(currentWrap()),
+      settingsExtensions(doc.iterLines()),
       unifiedMergeView({
         original: base,
         mergeControls: false,

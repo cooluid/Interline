@@ -9,13 +9,16 @@ import {
   comparisonState,
   editableState,
   openSearch,
-  withCurrentWrap,
+  settingsEffects,
+  settingsVersion,
 } from "./editor";
 
 export type DocumentMode = "edit" | "diff";
 type Page = {
   state: EditorState;
   scroll?: ReturnType<EditorView["scrollSnapshot"]>;
+  /** The `settingsVersion` the state was last brought up to date with. */
+  version: number;
 };
 
 export class DocumentEditor {
@@ -46,7 +49,10 @@ export class DocumentEditor {
       }),
     ];
     this.serialized = text;
-    this.content = { state: editableState(text, this.extensions) };
+    this.content = {
+      state: editableState(text, this.extensions),
+      version: settingsVersion(),
+    };
     this.active = this.page(mode, base);
     this.view = new EditorView({ parent, state: this.active.state });
   }
@@ -72,6 +78,7 @@ export class DocumentEditor {
     if (!this.comparison || this.comparison.base !== base) {
       this.comparison = {
         base,
+        version: settingsVersion(),
         state: comparisonState(this.content.state.doc, base, this.extensions),
       };
     }
@@ -81,8 +88,8 @@ export class DocumentEditor {
   show(mode: DocumentMode, base: string) {
     const next = this.page(mode, base);
     if (next === this.active) return;
-    // Word wrap may have been switched while this page was hidden.
-    next.state = withCurrentWrap(next.state);
+    // Settings may have changed while this page was hidden.
+    this.refresh(next);
     this.active.scroll = this.view.scrollSnapshot();
     const scroll = next.scroll ?? this.active.scroll;
     // First visit follows the current line. Later visits resume that page's own selection.
@@ -102,7 +109,10 @@ export class DocumentEditor {
     const { scrollLeft, scrollTop } = this.view.scrollDOM;
     this.comparison = undefined;
     this.serialized = text;
-    this.content = { state: editableState(text, this.extensions) };
+    this.content = {
+      state: editableState(text, this.extensions),
+      version: settingsVersion(),
+    };
     this.active = this.page(mode, base);
     const length = this.active.state.doc.length;
     this.active.state = this.active.state.update({
@@ -114,6 +124,24 @@ export class DocumentEditor {
     }).state;
     this.view.setState(this.active.state);
     this.view.scrollDOM.scrollTo(scrollLeft, scrollTop);
+  }
+
+  /** Applies changed settings to what is on screen; hidden pages follow when shown. */
+  applySettings() {
+    if (this.active.version !== settingsVersion()) {
+      this.view.dispatch({ effects: settingsEffects(this.active.state.doc) });
+      this.active.version = settingsVersion();
+    }
+    // A new font size changes line heights and character widths.
+    this.view.requestMeasure();
+  }
+
+  private refresh(page: Page) {
+    if (page.version === settingsVersion()) return;
+    page.state = page.state.update({
+      effects: settingsEffects(page.state.doc),
+    }).state;
+    page.version = settingsVersion();
   }
 
   focus() {

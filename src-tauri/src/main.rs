@@ -1,4 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[macro_use]
+mod i18n;
+#[cfg(target_os = "macos")]
+mod menu;
 mod model;
 mod repository;
 mod search_path;
@@ -13,7 +17,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, RunEvent, State};
 
-const BROKEN_STATE: &str = "内部状态异常，请重新打开项目";
+/// The id of the menu item that opens the settings.
+const SETTINGS_MENU: &str = "settings";
+
+fn broken_state() -> &'static str {
+    tr!(
+        "内部状态异常，请重新打开项目",
+        "Something went wrong inside Interline. Open the project again."
+    )
+}
 
 struct OpenProject {
     root: PathBuf,
@@ -30,11 +42,11 @@ struct Session {
 
 impl Session {
     fn current(&self, root: &str) -> Result<(PathBuf, bool), String> {
-        let guard = self.project.lock().map_err(|_| BROKEN_STATE)?;
+        let guard = self.project.lock().map_err(|_| broken_state())?;
         let project = guard
             .as_ref()
             .filter(|p| p.root == Path::new(root))
-            .ok_or("项目已切换")?;
+            .ok_or(tr!("项目已切换", "Another project is open now"))?;
         Ok((project.root.clone(), project.git))
     }
 }
@@ -53,7 +65,12 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(job)
         .await
-        .map_err(|e| format!("后台任务失败：{e}"))?
+        .map_err(|e| {
+            tr!(
+                format!("后台任务失败：{e}"),
+                format!("A background task failed: {e}")
+            )
+        })?
 }
 
 /// Runs a user-started Git operation that `cancel_operation` can stop.
@@ -64,13 +81,21 @@ async fn operation<T: Send + 'static>(
 ) -> Result<T, String> {
     let (dir, git) = state.current(root)?;
     if !git {
-        return Err("这个文件夹不是 Git 仓库".into());
+        return Err(tr!(
+            "这个文件夹不是 Git 仓库",
+            "This folder is not a Git repository"
+        )
+        .into());
     }
     let cancel = Arc::new(AtomicBool::new(false));
     {
-        let mut running = state.operation.lock().map_err(|_| BROKEN_STATE)?;
+        let mut running = state.operation.lock().map_err(|_| broken_state())?;
         if running.is_some() {
-            return Err("另一个 Git 操作还没有完成".into());
+            return Err(tr!(
+                "另一个 Git 操作还没有完成",
+                "Another Git operation is still running"
+            )
+            .into());
         }
         *running = Some(cancel.clone());
     }
@@ -111,7 +136,7 @@ async fn open_project(
         git: project.git,
         warning: project.warning,
     };
-    *state.project.lock().map_err(|_| BROKEN_STATE)? = Some(OpenProject {
+    *state.project.lock().map_err(|_| broken_state())? = Some(OpenProject {
         root,
         git: project.git,
         _watcher: watcher,
@@ -202,9 +227,32 @@ async fn discard_change(
 
 #[tauri::command]
 fn cancel_operation(state: State<'_, Session>) -> Result<(), String> {
-    if let Some(cancel) = state.operation.lock().map_err(|_| BROKEN_STATE)?.as_ref() {
+    if let Some(cancel) = state.operation.lock().map_err(|_| broken_state())?.as_ref() {
         cancel.store(true, Ordering::Relaxed);
     }
+    Ok(())
+}
+
+/// The user's preferred language as the system reports it, such as "zh-Hans-CN". The web view
+/// cannot tell: it reports the languages the app bundle declares.
+#[tauri::command]
+fn system_locale() -> String {
+    sys_locale::get_locale().unwrap_or_default()
+}
+
+/// Sets the language of backend messages and of the menu bar.
+#[tauri::command]
+fn set_locale(locale: String, app: tauri::AppHandle) -> Result<(), String> {
+    let english = !i18n::is_chinese(&locale);
+    if english == i18n::english() {
+        return Ok(());
+    }
+    i18n::set_english(english);
+    #[cfg(target_os = "macos")]
+    app.set_menu(menu::build(&app).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
     Ok(())
 }
 
@@ -215,28 +263,13 @@ fn main() {
         .manage(Session::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
-            {
-                use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-                let menu = Menu::default(app.handle())?;
-                if let Some(app_menu) = menu
-                    .items()?
-                    .first()
-                    .and_then(|item| item.as_submenu())
-                    .cloned()
-                {
-                    let settings =
-                        MenuItem::with_id(app, "model-settings", "设置…", true, Some("Cmd+,"))?;
-                    app_menu.insert(&settings, 2)?;
-                    app_menu.insert(&PredefinedMenuItem::separator(app)?, 3)?;
-                }
-                app.set_menu(menu)?;
-            }
+            app.set_menu(menu::build(app.handle())?)?;
             #[cfg(not(target_os = "macos"))]
             let _ = app;
             Ok(())
         })
         .on_menu_event(|app, event| {
-            if event.id().as_ref() == "model-settings" {
+            if event.id().as_ref() == SETTINGS_MENU {
                 let _ = app.emit("open-settings", ());
             }
         })
@@ -251,6 +284,8 @@ fn main() {
             pull_branch,
             discard_change,
             cancel_operation,
+            system_locale,
+            set_locale,
             model::get_model_settings,
             model::save_model_settings,
             model::clear_model_settings,

@@ -4,22 +4,26 @@
 
 ## 状态归属
 
-| 组件                                           | 负责的数据和动作                                                                                                         |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Rust `workspace.rs`                            | 读取磁盘正文与 Git HEAD 原文，解析 `git status`，比较保存前的磁盘内容并写回。                                            |
-| Rust `text.rs`                                 | 识别文本编码（BOM、UTF-8、`chardetng` 猜测），解码，并按原编码和 BOM 写回；编码装不下的字符拒绝保存。                    |
-| Rust `watch.rs`                                | 监听项目目录，合并短时间内的大量事件，再通知界面刷新。                                                                   |
-| Rust `repository.rs`                           | 用户发起的提交、推送、拉取和放弃改动；可取消的命令运行和错误说明。                                                       |
-| `src/operations.ts`（`Operations`）            | 一次只运行一个 Git 操作，处理确认、提交前保存草稿、取消和操作后的刷新。                                                  |
-| `src/api.ts`                                   | 与 Rust 命令对应的类型和调用。                                                                                           |
-| `src/workspace.ts`（`Workspace`）              | 当前项目、改动列表、全部文件列表、侧栏范围和目录展开状态。                                                               |
-| `src/document-session.ts`（`DocumentSession`） | 当前文件路径、最近读到的磁盘快照，以及打开、刷新、保存、重新载入和冲突判断的顺序。                                       |
-| `src/document-editor.ts`（`DocumentEditor`）   | 当前文件的 CodeMirror 编辑状态、撤销栈和视图切换。编辑页与对照页各自保留选区和滚动位置，共用一个可见编辑器。             |
-| `src/view.ts`、`src/tree.ts`                   | 把上面的状态写进页面：工具栏、状态栏、文件树和键盘导航。只读状态，不发起读写。                                           |
-| `src/languages.ts`                             | 按文件名找语言（`@codemirror/language-data`，再加上一些常见文件名的别名），懒加载语法支持；文件树图标也按它分类。        |
-| `src/quick-open.ts`、`src/fuzzy.ts`            | ⌘P 快速打开：每次打开时重新读取文件列表，先显示上次的结果；按 VS Code 的方式模糊匹配和排序；记录本项目里最近打开的文件。 |
-| `src/editor.ts`                                | 语言、高亮、编辑和只读对照所需的 CodeMirror 配置；查找替换、与 VS Code 一致的键位、中文界面文字和全局的自动换行设置。    |
-| `src/main.ts`                                  | 组装以上模块，绑定按钮、快捷键、窗口关闭和后台刷新。                                                                     |
+| 组件                                              | 负责的数据和动作                                                                                                                                             |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Rust `workspace.rs`                               | 读取磁盘正文与 Git HEAD 原文，解析 `git status`，比较保存前的磁盘内容并写回。                                                                                |
+| Rust `text.rs`                                    | 识别文本编码（BOM、UTF-8、`chardetng` 猜测），解码，并按原编码和 BOM 写回；编码装不下的字符拒绝保存。                                                        |
+| Rust `watch.rs`                                   | 监听项目目录，合并短时间内的大量事件，再通知界面刷新。                                                                                                       |
+| Rust `repository.rs`                              | 用户发起的提交、推送、拉取和放弃改动；可取消的命令运行和错误说明。                                                                                           |
+| `src/operations.ts`（`Operations`）               | 一次只运行一个 Git 操作，处理确认、提交前保存草稿、取消和操作后的刷新。                                                                                      |
+| `src/api.ts`                                      | 与 Rust 命令对应的类型和调用。                                                                                                                               |
+| `src/workspace.ts`（`Workspace`）                 | 当前项目、改动列表、全部文件列表、侧栏范围和目录展开状态。                                                                                                   |
+| `src/document-session.ts`（`DocumentSession`）    | 当前文件路径、最近读到的磁盘快照，以及打开、刷新、保存、重新载入和冲突判断的顺序。                                                                           |
+| `src/document-editor.ts`（`DocumentEditor`）      | 当前文件的 CodeMirror 编辑状态、撤销栈和视图切换。编辑页与对照页各自保留选区和滚动位置，共用一个可见编辑器。                                                 |
+| `src/view.ts`、`src/tree.ts`                      | 把上面的状态写进页面：工具栏、状态栏、文件树和键盘导航。只读状态，不发起读写。                                                                               |
+| `src/languages.ts`                                | 按文件名找语言（`@codemirror/language-data`，再加上一些常见文件名的别名），懒加载语法支持；文件树图标也按它分类。                                            |
+| `src/quick-open.ts`、`src/fuzzy.ts`               | ⌘P 快速打开：每次打开时重新读取文件列表，先显示上次的结果；按 VS Code 的方式模糊匹配和排序；记录本项目里最近打开的文件。                                     |
+| `src/editor.ts`                                   | 语言、高亮、编辑和只读对照所需的 CodeMirror 配置；查找替换、与 VS Code 一致的键位、中文界面文字和全局的自动换行设置。                                        |
+| `src/preferences.ts`、`public/boot.js`            | 与项目无关的偏好设置（主题、配色、语言、字号、缩进、自动换行），存在 localStorage；`boot.js` 在页面首次绘制前应用主题，避免闪烁。                            |
+| `src/settings-dialog.ts`、`src/model-settings.ts` | 设置窗口：左侧分栏，偏好改动立即生效；提交说明模型的表单单独保存。                                                                                           |
+| `src/i18n.ts`、`src/locales/*.ts`                 | 界面文字。`zh-CN.ts` 是基准词条，`en.ts` 必须有同样的键；页面上的固定文字用 `data-i18n*` 标注，切换语言时就地改写。                                          |
+| Rust `i18n.rs`、`menu.rs`                         | 后端提示用 `tr!(中文, English)` 就近写两种语言，由前端通过 `set_locale` 决定；macOS 菜单栏按语言重建。系统语言由 Rust 读取，网页视图只知道应用包声明的语言。 |
+| `src/main.ts`                                     | 组装以上模块，绑定按钮、快捷键、窗口关闭和后台刷新。                                                                                                         |
 
 `Workspace` 和 `DocumentSession` 各自用递增的版本号丢弃过期的异步结果：切换项目、切换文件或发起新的刷新后，之前还没返回的请求不再生效。
 

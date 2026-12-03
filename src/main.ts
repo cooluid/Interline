@@ -1,13 +1,28 @@
 import "./style.css";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, confirm } from "@tauri-apps/plugin-dialog";
 import { button, el, iconsInPage } from "./dom";
 import { DocumentSession } from "./document-session";
 import { CommitAssistant } from "./commit-assistant";
+import { editorSettingsChanged } from "./editor";
+import {
+  currentLocale,
+  resolveLocale,
+  setLocale,
+  t,
+  translatePage,
+} from "./i18n";
 import { Operations } from "./operations";
 import { api } from "./api";
+import {
+  applyAppearance,
+  onPreferencesChange,
+  preferences,
+} from "./preferences";
 import { QuickOpen } from "./quick-open";
+import { SettingsDialog } from "./settings-dialog";
 import { focusPath, navigateTree } from "./tree";
 import { View } from "./view";
 import { Workspace, type Scope } from "./workspace";
@@ -18,21 +33,33 @@ const REFRESH_DELAY = 180;
 const isMac = navigator.platform.includes("Mac");
 const shortcut = (key: string) => (isMac ? "⌘" : "Ctrl+") + key;
 document.body.classList.toggle("mac", isMac);
-el("open").title = `打开项目 (${shortcut("O")})`;
-el("save").title = `保存 (${shortcut("S")})`;
-el<HTMLTextAreaElement>("commit-message").placeholder =
-  `提交信息（${shortcut("↩")} 提交）`;
+applyAppearance();
+translatePage();
 iconsInPage();
+
+/** Text set from code rather than marked in the page: tooltips that name a shortcut. */
+function localizeChrome() {
+  el("open").title = t("open.title", { key: shortcut("O") });
+  el("save").title = t("save.title", { key: shortcut("S") });
+  el<HTMLTextAreaElement>("commit-message").placeholder = t(
+    "commit.placeholder",
+    { key: shortcut("↩") },
+  );
+  button("settings").title = t("settings.buttonTitle", {
+    key: shortcut(","),
+  });
+}
+localizeChrome();
 
 const workspace = new Workspace();
 const doc = new DocumentSession(workspace, {
   container: el("editor"),
   confirmDiscard: (name) =>
-    confirm(`放弃“${name}”尚未保存的编辑？`, {
+    confirm(t("confirm.discardDraft", { name }), {
       title: "Interline",
       kind: "warning",
-      okLabel: "放弃编辑",
-      cancelLabel: "继续编辑",
+      okLabel: t("confirm.discardDraft.ok"),
+      cancelLabel: t("confirm.discardDraft.cancel"),
     }),
   status: () => view.status(),
   tree: () => view.tree(),
@@ -47,13 +74,17 @@ const operations = new Operations(workspace, doc, {
       title: "Interline",
       kind: "warning",
       okLabel,
-      cancelLabel: "取消",
+      cancelLabel: t("cancel"),
     }),
   notify: (message) => showError(message),
-  trashName: isMac ? "废纸篓" : "回收站",
+  trashName: () => t(isMac ? "trash.mac" : "trash.other"),
 });
-const assistant = new CommitAssistant(workspace, operations, () =>
-  view.status(),
+const settingsDialog = new SettingsDialog(getVersion);
+const assistant = new CommitAssistant(
+  workspace,
+  operations,
+  () => view.status(),
+  settingsDialog,
 );
 const view: View = new View(workspace, doc, operations, {
   renderAssistant: () => assistant.render(),
@@ -169,7 +200,7 @@ async function chooseProject() {
     const folder = await open({
       directory: true,
       multiple: false,
-      title: "打开项目文件夹",
+      title: t("open.dialogTitle"),
     });
     if (folder && (await doc.canLeave())) await activate(folder);
   } finally {
@@ -186,7 +217,6 @@ el("error").querySelector("button")!.onclick = () => {
 };
 for (const id of ["open", "welcome-open"])
   button(id).onclick = () => run(chooseProject);
-button("settings").title = `设置 (${shortcut(",")})`;
 button("settings").onclick = () => run(() => assistant.configure());
 button("generate-message").onclick = () => run(() => assistant.generate());
 button("changes").onclick = () => run(() => setScope("changes"));
@@ -267,7 +297,36 @@ function typingInField(target: EventTarget | null) {
   );
 }
 
+/** The system's language, as the backend reports it; the web view cannot tell. */
+let systemLocale = "";
+
+/** Puts the interface, the backend's messages and the menu bar in the chosen language. */
+async function applyLocale() {
+  const locale = resolveLocale(preferences().locale, systemLocale);
+  if (locale !== currentLocale()) {
+    setLocale(locale);
+    localizeChrome();
+    settingsDialog.localize();
+    editorSettingsChanged();
+    doc.editor?.applySettings();
+    view.tree();
+  }
+  await api.setLocale(locale);
+  // Text that came from the backend, such as why a branch cannot be published.
+  if (workspace.project) queueRefresh();
+}
+
+onPreferencesChange((next, previous) => {
+  applyAppearance(next);
+  if (next.wrap !== previous.wrap || next.tabSize !== previous.tabSize)
+    editorSettingsChanged();
+  doc.editor?.applySettings();
+  if (next.locale !== previous.locale) run(applyLocale);
+});
+
 async function start() {
+  systemLocale = await api.systemLocale();
+  await applyLocale();
   await listen("open-settings", () => run(() => assistant.configure()));
   await listen<string>("workspace-changed", (e) => {
     if (e.payload === workspace.root) queueRefresh();

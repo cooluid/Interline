@@ -71,7 +71,10 @@ impl ProjectWatcher {
 }
 
 fn failed(e: notify::Error) -> String {
-    format!("无法监听文件夹：{e}")
+    tr!(
+        format!("无法监听文件夹：{e}"),
+        format!("Couldn't watch the folder for changes: {e}")
+    )
 }
 
 fn deliver(

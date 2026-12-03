@@ -1,18 +1,15 @@
 import { api } from "./api";
+import { t } from "./i18n";
 import type { DocumentSession } from "./document-session";
 import type { Workspace } from "./workspace";
 
 export type OperationKind = "commit" | "push" | "pull" | "discard";
 
-export const operationLabels: Record<OperationKind, string> = {
-  commit: "正在提交…",
-  push: "正在推送…",
-  pull: "正在拉取…",
-  discard: "正在放弃改动…",
-};
+/** What the status bar says while an operation runs. */
+export const operationLabels = (kind: OperationKind) => t(`operation.${kind}`);
 
-/** Matches `CANCELLED` in `src-tauri/src/repository.rs`. */
-const CANCELLED = "操作已取消";
+/** Matches `cancelled()` in `src-tauri/src/repository.rs`, in both languages. */
+const CANCELLED = ["操作已取消", "Operation cancelled"];
 
 export interface OperationHost {
   /** Redraws everything. */
@@ -22,7 +19,8 @@ export interface OperationHost {
   confirm(message: string, okLabel: string): Promise<boolean>;
   /** Shows a message that does not stop the operation, such as a warning after it. */
   notify(message: string): void;
-  trashName: string;
+  /** The name of the system's trash, in the interface language. */
+  trashName(): string;
 }
 
 /** Commit, push, pull and discard, one at a time. */
@@ -47,11 +45,7 @@ export class Operations {
 
   /** Why the window cannot close right now, if it cannot. */
   get closeBlocker() {
-    if (!this.running) return undefined;
-    const action = operationLabels[this.running].replace("…", "");
-    return this.cancellable
-      ? `${action}，完成或取消后才能关闭窗口。`
-      : `${action}，完成后才能关闭窗口。`;
+    return this.running ? t(`closeBlocked.${this.running}`) : undefined;
   }
 
   /** The open file's change, if it can be discarded. */
@@ -85,15 +79,17 @@ export class Operations {
     this.cancelling = false;
     this.host.render();
     await this.host.refresh(dropDraft && !failure);
-    if (failure && failure.error !== CANCELLED) throw failure.error;
+    if (failure && !CANCELLED.includes(String(failure.error)))
+      throw failure.error;
     return !failure;
   }
 
-  async saveSelectedDraft(paths: string[], action: "提交" | "生成说明") {
+  /** Saves the open file's draft first, after asking, if it is among `paths`. */
+  async saveSelectedDraft(paths: string[], next: "commit" | "generate") {
     if (!this.doc.dirty || !paths.includes(this.doc.path)) return true;
     const save = await this.host.confirm(
-      `“${this.doc.name}”有未保存的编辑。先保存，再${action}？`,
-      "保存并" + action,
+      t(`draft.${next}.question`, { name: this.doc.name }),
+      t(`draft.${next}.ok`),
     );
     if (!save) return false;
     await this.doc.save();
@@ -103,7 +99,7 @@ export class Operations {
   async commit(message: string) {
     const paths = this.workspace.selected;
     if (!paths.length || !message.trim() || this.busy) return false;
-    if (!(await this.saveSelectedDraft(paths, "提交"))) return false;
+    if (!(await this.saveSelectedDraft(paths, "commit"))) return false;
     return this.run("commit", async (root) => {
       const warning = await api.commitChanges(root, paths, message);
       if (warning) this.host.notify(warning);
@@ -122,14 +118,20 @@ export class Operations {
     const change = this.discardable;
     if (!change || this.busy) return false;
     const { path, name } = this.doc;
-    const trash = this.host.trashName;
+    const trash = this.host.trashName();
     const [question, okLabel] =
       change.status === "D"
-        ? [`恢复已删除的“${name}”？`, "恢复"]
+        ? [t("discard.restore.question", { name }), t("discard.restore.ok")]
         : change.status === "A"
-          ? [`删除新文件“${name}”？文件会移到${trash}。`, "删除"]
-          : [`放弃“${name}”的改动？当前内容会移到${trash}。`, "放弃改动"];
-    const draft = this.doc.dirty ? "未保存的编辑也会丢失。" : "";
+          ? [
+              t("discard.deleteNew.question", { name, trash }),
+              t("discard.deleteNew.ok"),
+            ]
+          : [
+              t("discard.changes.question", { name, trash }),
+              t("discard.changes"),
+            ];
+    const draft = this.doc.dirty ? t("discard.draftLost") : "";
     if (!(await this.host.confirm(question + draft, okLabel))) return false;
     return this.run("discard", (root) => api.discardChange(root, path), true);
   }
