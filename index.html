@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Interline · 行间</title>
+  </head>
+  <body>
+    <div id="app">
+      <header id="topbar" data-tauri-drag-region>
+        <div class="brand" data-tauri-drag-region>
+          <span class="brand-lines"><i></i><i></i><i></i></span>Interline
+        </div>
+        <span
+          class="header-project"
+          id="header-project"
+          data-tauri-drag-region
+        ></span>
+        <button id="open" class="header-open" title="打开项目">
+          <i data-icon="folder-open"></i><span>打开项目</span
+          ><kbd id="open-key">⌘ O</kbd>
+        </button>
+      </header>
+      <div id="workspace">
+        <aside>
+          <div class="project-head">
+            <span class="project-glyph"><i data-icon="folders"></i></span>
+            <div>
+              <small>工作区</small><strong id="project-name">未打开项目</strong>
+            </div>
+          </div>
+          <div class="scope" role="group" aria-label="文件范围">
+            <button id="changes" class="active">
+              <i data-icon="diff"></i>改动 <span id="total">0</span></button
+            ><button id="files"><i data-icon="tree"></i>全部文件</button>
+          </div>
+          <div class="tree-area">
+            <div id="tree" role="tree" aria-label="项目文件树"></div>
+            <div id="tree-message" class="tree-message"></div>
+          </div>
+          <div class="sidebar-foot">
+            <i data-icon="branch"></i><span id="branch">本地工作区</span>
+          </div>
+        </aside>
+        <main>
+          <div id="welcome" class="empty">
+            <div class="empty-inner">
+              <div class="paper-mark" aria-hidden="true">
+                <i></i><i></i><i></i>
+              </div>
+              <h1>Interline<span>行间</span></h1>
+              <p>打开本地文件夹，查看改动或编辑文件。</p>
+              <button id="welcome-open" class="primary">
+                <i data-icon="folder-open"></i>打开项目
+              </button>
+            </div>
+          </div>
+          <div id="no-file" class="empty" hidden>
+            <div class="empty-inner">
+              <div class="empty-symbol"><i data-icon="tree"></i></div>
+              <h2 id="empty-title">选择一个文件</h2>
+              <p id="empty-detail"></p>
+              <button id="browse" class="quiet">
+                浏览全部文件<i data-icon="arrow-right"></i>
+              </button>
+            </div>
+          </div>
+          <section id="document" hidden>
+            <div class="doc-heading">
+              <div id="crumb"></div>
+              <div class="file-heading">
+                <h2 id="filename"></h2>
+                <span id="change-label"></span>
+              </div>
+            </div>
+            <div class="file-tools">
+              <div class="modes">
+                <button id="diff-mode"><i data-icon="diff"></i>改动对照</button
+                ><button id="edit-mode">
+                  <i data-icon="code"></i>文件内容
+                </button>
+              </div>
+              <button id="save" class="save" disabled>
+                <i data-icon="save"></i>保存
+              </button>
+            </div>
+            <div id="conflict" hidden>
+              磁盘文件已变化，当前编辑仍保留。<button id="reload">
+                重新载入
+              </button>
+            </div>
+            <div id="editor"></div>
+            <div id="file-note" hidden></div>
+          </section>
+          <footer>
+            <span class="status-dot"></span><span id="status">就绪</span
+            ><span id="cursor"></span>
+          </footer>
+        </main>
+      </div>
+      <div id="error" role="alert" hidden>
+        <span></span><button aria-label="关闭提示">×</button>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
