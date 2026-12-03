@@ -126,7 +126,8 @@ export class HistoryView {
         : file.path
       : "";
     const read = data?.document;
-    const text = !!read && !read.binary && !read.tooLarge;
+    // A version Git LFS does not have here cannot be compared: its info page says so.
+    const text = !!read && !read.binary && !read.tooLarge && !read.lfs;
     const pictures = data?.images
       ? rasterPictures(file!.path, data.images, file!.status)
       : undefined;
@@ -144,6 +145,7 @@ export class HistoryView {
             baseSize: read.baseSize ?? null,
             tooLarge: read.tooLarge,
             inCommit: true,
+            lfs: read.lfs,
           }
         : undefined,
     );

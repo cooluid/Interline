@@ -163,3 +163,29 @@ test("一个窗口改了设置，其他窗口跟着变", async ({ page, context 
     /^显示侧栏/,
   );
 });
+
+test("切换项目时提交说明各归各的", async ({ page }) => {
+  await openFixture(page);
+  const message = page.locator("#commit-message");
+  await message.fill("Half-written message");
+  await page.evaluate(() => window.fixture.chooseFolder("/work/other"));
+  const projects = await openMenu(page);
+  await projects.getByRole("menuitem", { name: /^打开项目…/ }).click();
+  await expect(projectName(page)).toHaveText("other");
+  await expect(message).toHaveValue("");
+  await message.fill("Other project's message");
+
+  await (
+    await openMenu(page)
+  )
+    .getByRole("menuitem", { name: /^Fixture/ })
+    .click();
+  await expect(projectName(page)).toHaveText("Fixture");
+  await expect(message).toHaveValue("Half-written message");
+  await (
+    await openMenu(page)
+  )
+    .getByRole("menuitem", { name: /^other/ })
+    .click();
+  await expect(message).toHaveValue("Other project's message");
+});

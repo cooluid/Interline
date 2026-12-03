@@ -19,6 +19,8 @@ npm run tauri build -- --bundles app
 
 应用位于 `src-tauri/target/release/bundle/macos/Interline.app`。
 
+构建之后，`npm run check:webkit` 检查源码和打包结果里有没有旧版 macOS 自带的 WebKit 无法解析的语法（例如正则表达式的后行断言，Safari 16.4 才支持）；这类语法会让整个页面加载失败。CI 会运行这项检查。
+
 ## 使用
 
 用 ⌘O（Windows/Linux 为 Ctrl+O）打开文件夹。Git 项目默认打开改动树，普通文件夹默认打开全部文件。普通文件夹按 Git 的规则列出文件：包括 `.env`、`.github` 这类隐藏文件，遵守 `.gitignore`，不列出 `.git` 等版本库目录；超过 50,000 个文件时只列出前面一部分。改动对照比较工作区和当前提交；切换到「文件内容」后可以编辑文本，并用 ⌘S 或 Ctrl+S 保存。

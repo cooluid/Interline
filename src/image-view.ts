@@ -45,6 +45,8 @@ export function isRaster(path: string) {
 export interface Picture {
   src: string | null;
   bytes: number;
+  /** Not shown because Git LFS does not have it here, rather than for its size. */
+  lfs?: boolean;
 }
 
 /** What the picture view shows: the committed copy and the current one, either may be missing. */
@@ -66,6 +68,7 @@ export function rasterPictures(
       ? {
           src: copy.data === null ? null : `data:${type};base64,${copy.data}`,
           bytes: copy.bytes,
+          lfs: copy.lfs,
         }
       : undefined;
   return {
@@ -189,7 +192,11 @@ export class ImageView {
       frame.replaceChildren(note);
     };
     if (picture.src === null) {
-      message(t("image.tooLarge", { size: IMAGE_LIMIT_MB }));
+      message(
+        picture.lfs
+          ? t("image.lfs")
+          : t("image.tooLarge", { size: IMAGE_LIMIT_MB }),
+      );
     } else {
       const image = document.createElement("img");
       image.alt = label ? `${this.shown!.name} · ${label}` : this.shown!.name;

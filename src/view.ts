@@ -78,6 +78,7 @@ function fileInfo(
     size: file.size ?? null,
     baseSize: file.baseSize ?? null,
     tooLarge: file.tooLarge,
+    lfs: file.lfs,
   };
 }
 
@@ -260,7 +261,9 @@ export class View {
     badge.className = change ? "b-" + change.status : "";
     badge.hidden = !change;
 
-    el("diff-mode").hidden = !change && !(workspace.project?.git && dirty);
+    el("diff-mode").hidden =
+      (!change && !(workspace.project?.git && dirty)) || !!file?.lfs;
+    el("lfs-notice").hidden = !editor || !file?.lfs;
     el("edit-mode").hidden = !!file && !file.exists;
     this.previewButton(editor ? doc.previewKind : undefined);
     for (const mode of ["diff", "edit", "preview"] as const) {

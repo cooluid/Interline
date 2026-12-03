@@ -11,6 +11,7 @@
     "lint": "prettier --check . && tsc --noEmit",
     "format": "prettier --write .",
     "check:version": "node scripts/check-version.mjs",
+    "check:webkit": "node scripts/check-webkit.mjs",
     "test": "playwright test",
     "test:setup": "playwright install chromium"
   },

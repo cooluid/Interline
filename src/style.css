@@ -1817,7 +1817,6 @@ footer {
 :is(#editor, #commit-editor) .cm-specialChar {
   color: var(--red);
 }
-#conflict,
 /* The Markdown preview: a readable column of the file as a page. */
 #markdown-view {
   flex: 1;
@@ -2103,10 +2102,17 @@ footer {
 .picture-remark {
   color: var(--muted);
 }
+#conflict,
+#lfs-notice,
 #file-note {
   padding: 10px 20px;
   font-size: 12px;
   color: var(--soft);
+}
+#lfs-notice {
+  flex: none;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
 #conflict {
   background: var(--accent-bg);

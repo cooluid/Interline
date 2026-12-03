@@ -77,6 +77,8 @@ test("有草稿时磁盘被改：保留草稿、提示冲突，确认后才重�
   const conflict = page.locator("#conflict");
   const draft = page.locator(".cm-line").filter({ hasText: /^Line 1 edited$/ });
   await expect(conflict).toBeVisible();
+  // One line across the top, not a panel taking room from the editor.
+  expect((await conflict.boundingBox())!.height).toBeLessThan(60);
   await expect(page.locator("#status")).toHaveText("磁盘内容已变化");
   await expect(page.locator("#save")).toBeDisabled();
   await expect(draft).toBeVisible();
@@ -115,4 +117,52 @@ test("超过大小上限的文件只显示提示", async ({ page }) => {
   await expect(page.locator("#file-info")).toContainText("10 MB");
   await expect(page.locator("#editor")).toBeHidden();
   await expect(page.locator("#file-tools")).toBeHidden();
+});
+
+test("Git LFS 没有提交时内容的文件：直接看当前内容，并说明原因", async ({
+  page,
+}) => {
+  await openFixture(page);
+  await page.evaluate(async () => {
+    window.fixture.setLfsElsewhere("large.txt");
+    await window.fixture.changed();
+  });
+  await page.locator('[data-path="large.txt"]').click();
+  await expect(page.locator("#lfs-notice")).toBeVisible();
+  await expect(page.locator("#lfs-notice")).toContainText("Git LFS");
+  await expect(page.locator("#diff-mode")).toBeHidden();
+  await expect(page.locator("#edit-mode")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.locator(".cm-line").first()).toHaveText("Line 1");
+  // Another file has nothing to say about LFS.
+  await page.locator('[data-path="short.txt"]').click();
+  await expect(page.locator("#lfs-notice")).toBeHidden();
+});
+
+test("保存时保留文件原来的换行方式", async ({ page }) => {
+  await openFixture(page);
+  await page.evaluate(() => {
+    window.fixture.setDisk("windows.txt", "Line 1\r\nLine 2\r\n");
+    window.fixture.setDisk("mixed.txt", "Line 1\r\nLine 2\nLine 3\n");
+  });
+  for (const [name, expected] of [
+    ["windows.txt", "Line 1\r\nLine 2 edited\r\n"],
+    // Not every line ends in CRLF: lines end in line feeds, and the rest stays as it was.
+    ["mixed.txt", "Line 1\r\nLine 2 edited\nLine 3\n"],
+  ]) {
+    await openFile(page, name);
+    await page
+      .locator(".cm-line")
+      .filter({ hasText: /^Line 2$/ })
+      .click();
+    await page.keyboard.press("End");
+    await page.keyboard.insertText(" edited");
+    await page.keyboard.press((await modifier(page)) + "+s");
+    await expect(page.locator("#status")).toHaveText("已保存");
+    expect(await page.evaluate((file) => window.fixture.disk(file), name)).toBe(
+      expected,
+    );
+  }
 });

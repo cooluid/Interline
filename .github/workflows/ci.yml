@@ -24,6 +24,8 @@ jobs:
         run: npm run check:version
       - run: npm run lint
       - run: npm run build
+      - name: Parses in older WebKit
+        run: npm run check:webkit
       - run: npx playwright install --with-deps chromium
       - run: npm test
       - uses: actions/upload-artifact@v4

@@ -169,7 +169,9 @@ export class DocumentSession {
       const reviewing =
         this.workspace.scope === "changes" && this.workspace.change(path);
       this.host.tree();
-      await this.mount(!data.exists || reviewing ? "diff" : "edit");
+      // Without the committed copy (kept by Git LFS elsewhere) there is nothing to compare.
+      const compare = !data.exists || (reviewing && !data.lfs);
+      await this.mount(compare ? "diff" : "edit");
       return true;
     } finally {
       if (id === this.loadId) {
@@ -208,7 +210,7 @@ export class DocumentSession {
   private async acceptDisk(data: FileData) {
     const mode = !data.exists
       ? "diff"
-      : this.workspace.change(this.path)
+      : this.workspace.change(this.path) && !data.lfs
         ? (this.editor?.mode ?? "diff")
         : "edit";
     const existenceChanged = data.exists !== this.file?.exists;

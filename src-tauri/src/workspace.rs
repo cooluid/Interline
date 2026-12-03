@@ -129,6 +129,8 @@ pub struct Document {
     pub stamp: String,
     /// The stamp matched the caller's: the copies are left out, as nothing changed.
     pub unchanged: bool,
+    /// A copy is kept by Git LFS, which does not have it on this machine.
+    pub lfs: bool,
 }
 
 /// How a file's text is stored on disk.
@@ -569,7 +571,86 @@ pub(crate) enum Contents {
     Directory,
     /// Over the size limit, with its size.
     TooLarge(u64),
+    /// Kept by Git LFS, which does not have it on this machine; its size, as LFS records it.
+    Unavailable(u64),
     Bytes(Vec<u8>),
+}
+
+/// A Git LFS pointer, committed in place of a file that LFS keeps by its SHA-256.
+struct LfsPointer {
+    oid: String,
+    size: u64,
+}
+
+fn lfs_pointer(bytes: &[u8]) -> Option<LfsPointer> {
+    // Pointers are small text files that start with the spec version.
+    if bytes.len() >= 1024 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut lines = text.lines();
+    let version = lines.next()?;
+    if !version.starts_with("version https://git-lfs.github.com/spec/")
+        && !version.starts_with("version https://hawser.github.com/spec/")
+    {
+        return None;
+    }
+    let (mut oid, mut size) = (None, None);
+    for line in lines {
+        if let Some(hash) = line.strip_prefix("oid sha256:") {
+            if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                oid = Some(hash.to_ascii_lowercase());
+            }
+        } else if let Some(count) = line.strip_prefix("size ") {
+            size = count.trim().parse().ok();
+        }
+    }
+    Some(LfsPointer {
+        oid: oid?,
+        size: size?,
+    })
+}
+
+pub(crate) fn is_lfs_pointer(contents: &Contents) -> bool {
+    matches!(contents, Contents::Bytes(bytes) if lfs_pointer(bytes).is_some())
+}
+
+/// The Git folder shared by all worktrees, where LFS keeps its objects.
+fn common_git_folder(root: &Path) -> Option<PathBuf> {
+    let folder = git_folder(root)?;
+    Some(match fs::read_to_string(folder.join("commondir")) {
+        Ok(common) => folder.join(common.trim()),
+        Err(_) => folder,
+    })
+}
+
+/// A committed copy that is a Git LFS pointer, replaced by the content LFS keeps on this
+/// machine, or marked unavailable when it has none. Nothing is downloaded and nothing runs:
+/// only LFS's own local store is read.
+pub(crate) fn resolve_lfs(root: &Path, contents: Contents, limit: u64) -> Contents {
+    let Contents::Bytes(bytes) = &contents else {
+        return contents;
+    };
+    let Some(pointer) = lfs_pointer(bytes) else {
+        return contents;
+    };
+    let object = common_git_folder(root).map(|git| {
+        git.join("lfs/objects")
+            .join(&pointer.oid[0..2])
+            .join(&pointer.oid[2..4])
+            .join(&pointer.oid)
+    });
+    // An object of another size is still being downloaded, or damaged.
+    let stored = object.filter(|path| {
+        fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == pointer.size)
+    });
+    match stored {
+        Some(_) if pointer.size > limit => Contents::TooLarge(pointer.size),
+        Some(path) => fs::read(path)
+            .map(Contents::Bytes)
+            .unwrap_or(Contents::Unavailable(pointer.size)),
+        None => Contents::Unavailable(pointer.size),
+    }
 }
 
 fn read_work_tree(target: &Path, limit: u64) -> Result<Contents, String> {
@@ -747,6 +828,8 @@ pub const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 pub struct ImageCopy {
     pub data: Option<String>,
     pub bytes: u64,
+    /// Kept by Git LFS and not on this machine, rather than too large.
+    pub lfs: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -765,10 +848,20 @@ pub(crate) fn image_copy(contents: Contents) -> Option<ImageCopy> {
     use base64::Engine;
     match contents {
         Contents::Missing | Contents::Directory => None,
-        Contents::TooLarge(bytes) => Some(ImageCopy { data: None, bytes }),
+        Contents::TooLarge(bytes) => Some(ImageCopy {
+            data: None,
+            bytes,
+            lfs: false,
+        }),
+        Contents::Unavailable(bytes) => Some(ImageCopy {
+            data: None,
+            bytes,
+            lfs: true,
+        }),
         Contents::Bytes(bytes) => Some(ImageCopy {
             data: Some(base64::engine::general_purpose::STANDARD.encode(&bytes)),
             bytes: bytes.len() as u64,
+            lfs: false,
         }),
     }
 }
@@ -791,16 +884,18 @@ pub fn images(
             base: None,
         });
     }
-    let current = image_copy(read_work_tree(&target, MAX_IMAGE_BYTES)?);
+    let current = read_work_tree(&target, MAX_IMAGE_BYTES)?;
     let base = match base_path {
-        Some(old) if !stamp.ends_with("|-") => image_copy(read_head(root, old, MAX_IMAGE_BYTES)?),
+        Some(old) if !stamp.ends_with("|-") => {
+            committed_copy(root, old, &current, MAX_IMAGE_BYTES)?
+        }
         _ => None,
     };
     Ok(Images {
         stamp,
         unchanged: false,
-        current,
-        base,
+        current: image_copy(current),
+        base: base.and_then(image_copy),
     })
 }
 
@@ -831,13 +926,29 @@ pub fn document(
     let base = match base_path {
         Some(old) if !matches!(current, Contents::Directory) => {
             local_path(root, old)?;
-            Some(read_head(root, old, MAX_TEXT_BYTES)?)
+            committed_copy(root, old, &current, MAX_TEXT_BYTES)?
         }
         _ => None,
     };
     let mut doc = decode_copies(current, base, chosen)?;
     doc.stamp = stamp;
     Ok(doc)
+}
+
+/// The committed copy of `path`, with a Git LFS pointer replaced by its content, unless the
+/// work tree copy is itself a pointer (LFS is not set up here): then pointers are compared.
+fn committed_copy(
+    root: &Path,
+    path: &str,
+    current: &Contents,
+    limit: u64,
+) -> Result<Option<Contents>, String> {
+    let committed = read_head(root, path, limit)?;
+    Ok(Some(if is_lfs_pointer(current) {
+        committed
+    } else {
+        resolve_lfs(root, committed, limit)
+    }))
 }
 
 /// What tells whether a file or its committed copy changed, without reading either: the
@@ -893,6 +1004,7 @@ pub(crate) fn decode_copies(
         base_size: None,
         stamp: String::new(),
         unchanged: false,
+        lfs: false,
     };
     let mut found = None;
     match current {
@@ -900,6 +1012,10 @@ pub(crate) fn decode_copies(
         Contents::Directory => doc.directory = true,
         Contents::TooLarge(size) => {
             doc.too_large = true;
+            doc.size = Some(size);
+        }
+        Contents::Unavailable(size) => {
+            doc.lfs = true;
             doc.size = Some(size);
         }
         Contents::Bytes(bytes) => {
@@ -932,6 +1048,10 @@ pub(crate) fn decode_copies(
             Contents::Missing | Contents::Directory => {}
             Contents::TooLarge(size) => {
                 doc.too_large = true;
+                doc.base_size = Some(size);
+            }
+            Contents::Unavailable(size) => {
+                doc.lfs = true;
                 doc.base_size = Some(size);
             }
             Contents::Bytes(bytes) => {
@@ -1402,7 +1522,8 @@ mod tests {
             large.current,
             Some(ImageCopy {
                 data: None,
-                bytes: MAX_IMAGE_BYTES + 1
+                bytes: MAX_IMAGE_BYTES + 1,
+                lfs: false,
             })
         );
         assert!(images(&root, "../outside.png", None, None).is_err());
@@ -1501,6 +1622,58 @@ mod tests {
         )
         .unwrap();
         assert!(!other.unchanged);
+    }
+
+    #[test]
+    fn shows_files_kept_by_git_lfs_from_its_local_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "{args:?}");
+        run(&["init", "-q"]);
+        // As LFS commits it: a pointer in place of the content, which goes to its store.
+        let oid = "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393";
+        let content = "the real text\n";
+        let pointer = format!(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {}\n",
+            content.len()
+        );
+        fs::write(root.join("data.txt"), &pointer).unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "lfs",
+        ]);
+        let store = root
+            .join(".git/lfs/objects")
+            .join(&oid[0..2])
+            .join(&oid[2..4]);
+        fs::create_dir_all(&store).unwrap();
+        fs::write(store.join(oid), content).unwrap();
+        // Checked out by LFS, then edited.
+        fs::write(root.join("data.txt"), "the real text, edited\n").unwrap();
+
+        let doc = document(&root, "data.txt", Some("data.txt"), None, None).unwrap();
+        assert_eq!(doc.base.as_deref(), Some(content));
+        assert!(!doc.lfs);
+
+        // Not in the store: no comparison with the pointer, but its recorded size.
+        fs::remove_file(store.join(oid)).unwrap();
+        let missing = document(&root, "data.txt", Some("data.txt"), None, None).unwrap();
+        assert!(missing.lfs && missing.base.is_none());
+        assert_eq!(missing.base_size, Some(content.len() as u64));
+        assert_eq!(missing.text.as_deref(), Some("the real text, edited\n"));
+
+        // Without LFS set up, the work tree holds the pointer too: pointers are compared.
+        fs::write(root.join("data.txt"), &pointer).unwrap();
+        let plain = document(&root, "data.txt", Some("data.txt"), None, None).unwrap();
+        assert!(!plain.lfs && plain.base.as_deref() == Some(pointer.as_str()));
     }
 
     #[test]

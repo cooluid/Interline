@@ -150,6 +150,11 @@ export const zh = {
   "image.same": "图片内容没有变化",
   "image.tooLarge": "超过 {size} MB，没有显示",
   "image.broken": "无法显示这张图片",
+  "image.lfs": "由 Git LFS 管理，本机没有这一版的内容",
+  "notice.lfs":
+    "这个文件由 Git LFS 管理，本机没有它提交时的内容，所以只能看当前内容，不能对照改动。",
+  "info.lfs":
+    "这个文件由 Git LFS 管理，本机没有其中一版的内容；大小按 LFS 的记录显示。",
   fold: "折叠",
   unfold: "展开",
 

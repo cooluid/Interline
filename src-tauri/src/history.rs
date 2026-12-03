@@ -5,7 +5,7 @@
 //! checked, and diffs only compare names, never through diff drivers or text conversions.
 
 use crate::workspace::{
-    decode_copies, git, image_copy, read_blob, relative, Contents, Document, Images,
+    decode_copies, git, image_copy, read_blob, relative, resolve_lfs, Contents, Document, Images,
     MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
 };
 use serde::Serialize;
@@ -290,14 +290,14 @@ impl Version<'_> {
 
     fn read(&self, root: &Path, limit: u64) -> Result<(Contents, Option<Contents>), String> {
         self.checked()?;
-        let current = read_blob(root, self.hash, self.path, limit)?;
+        // Files kept by Git LFS are shown as LFS stores them, where it has them here.
+        let current = resolve_lfs(root, read_blob(root, self.hash, self.path, limit)?, limit);
         let base = match self.parent {
-            Some(parent) => Some(read_blob(
+            Some(parent) => Some(resolve_lfs(
                 root,
-                parent,
-                self.old_path.unwrap_or(self.path),
+                read_blob(root, parent, self.old_path.unwrap_or(self.path), limit)?,
                 limit,
-            )?),
+            )),
             None => None,
         };
         Ok((current, base))

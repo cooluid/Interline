@@ -158,6 +158,11 @@ export const en: Record<keyof typeof zh, Message> = {
   "image.same": "The picture itself is unchanged",
   "image.tooLarge": "Larger than {size} MB, so not shown",
   "image.broken": "This picture can't be shown",
+  "image.lfs": "Kept by Git LFS, which doesn't have this version here",
+  "notice.lfs":
+    "This file is kept by Git LFS, which doesn't have its committed version on this machine, so only the current text shows, with nothing to compare.",
+  "info.lfs":
+    "This file is kept by Git LFS, which doesn't have one of its versions on this machine; sizes are as LFS records them.",
   fold: "Fold",
   unfold: "Unfold",
 

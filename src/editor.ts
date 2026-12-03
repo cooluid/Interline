@@ -288,8 +288,10 @@ export function editableState(
   text: string,
   extensions: Extension,
 ): EditorState {
+  // CRLF only when every line ends that way. Not with a lookbehind assertion: WebKit before
+  // 16.4 cannot even parse one, which stops the whole app loading (`npm run check:webkit`).
   const separator =
-    text.includes("\r\n") && !/(?<!\r)\n/.test(text) ? "\r\n" : "\n";
+    text.includes("\r\n") && !/(^|[^\r])\n/.test(text) ? "\r\n" : "\n";
   return EditorState.create({
     doc: text,
     extensions: [

@@ -54,6 +54,8 @@ export interface FileInfo {
   tooLarge: boolean;
   /** A file as of a past commit: nothing to show in the Finder. */
   inCommit?: boolean;
+  /** A copy is kept by Git LFS and not on this machine; its size is as LFS records it. */
+  lfs?: boolean;
 }
 
 const revealKey: MessageKey = navigator.platform.includes("Mac")
@@ -133,6 +135,12 @@ export class FileInfoView {
     } else if (baseSize !== null) row(t("image.before"), formatBytes(baseSize));
     else if (size !== null) row(t("info.size"), formatBytes(size));
     if (sizes.childElementCount) inner.append(sizes);
+    if (info.lfs) {
+      const lfs = document.createElement("p");
+      lfs.className = "file-info-hint";
+      lfs.textContent = t("info.lfs");
+      inner.append(lfs);
+    }
 
     const reason = document.createElement("p");
     reason.className = "file-info-reason";

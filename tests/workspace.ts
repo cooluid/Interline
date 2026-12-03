@@ -2,6 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type {
   Change,
+  FileData,
   Commit,
   CommitFile,
   CommitPath,
@@ -186,6 +187,8 @@ const binaries = new Map<
   string,
   { size: number | null; baseSize: number | null }
 >();
+/** Files whose committed copy Git LFS keeps elsewhere, not on this machine. */
+const lfsElsewhere = new Set<string>();
 /** How often the open file was read in full, and how often found unchanged. */
 const documentReads = { full: 0, unchanged: 0 };
 /** How often pictures were read in full, and how often found unchanged. */
@@ -247,6 +250,8 @@ const fixture = {
   ) => void pictures.set(path, { current, base }),
   pictureReads: () => ({ ...pictureReads }),
   documentReads: () => ({ ...documentReads }),
+  /** Makes the committed copy of `path` one that Git LFS does not have here. */
+  setLfsElsewhere: (path: string) => void lfsElsewhere.add(path),
   /** Gives the remote `count` commits that the next fetch brings in. */
   setRemoteCommits: (count: number) => void (remoteCommits = count),
   backgroundFetches: () => backgroundFetches,
@@ -436,7 +441,9 @@ mockIPC(
       case "list_files":
         return { paths: [...disk.keys()], truncated: listTruncated };
       case "read_document": {
-        const read = readFixtureDocument(input);
+        const read: Partial<FileData> = readFixtureDocument(input);
+        if (lfsElsewhere.has(input.path as string))
+          Object.assign(read, { base: null, baseSize: 42, lfs: true });
         // The backend stamps each read; an unchanged file is not sent again.
         const stamp = JSON.stringify([read, input.basePath, input.encoding]);
         if (input.known === stamp) {

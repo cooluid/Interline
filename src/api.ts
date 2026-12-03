@@ -45,6 +45,8 @@ export interface FileData {
   stamp?: string;
   /** The stamp passed in still holds: nothing else in this result is meaningful. */
   unchanged?: boolean;
+  /** A copy is kept by Git LFS, which does not have it on this machine. */
+  lfs?: boolean;
 }
 /** How a file's text is stored on disk. */
 export interface Stored {
@@ -61,6 +63,8 @@ export const IMAGE_LIMIT_MB = 20;
 export interface ImageCopy {
   data: string | null;
   bytes: number;
+  /** Kept by Git LFS and not on this machine, rather than too large. */
+  lfs?: boolean;
 }
 /** A picture on disk and its committed copy. */
 export interface Images {

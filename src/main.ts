@@ -243,7 +243,11 @@ async function setScope(next: Scope) {
   if (next === "history") await history.refresh();
 }
 
+/** Commit messages being written, by project, so that switching projects keeps each draft. */
+const messageDrafts = new Map<string, string>();
+
 async function activate(folder: string) {
+  const previous = workspace.root;
   let next;
   try {
     next = await workspace.open(folder);
@@ -255,6 +259,9 @@ async function activate(folder: string) {
   }
   // Another window has it open, and has come to the front.
   if (!next) return;
+  const message = el<HTMLTextAreaElement>("commit-message");
+  if (previous) messageDrafts.set(previous, message.value);
+  message.value = messageDrafts.get(next.root) ?? "";
   assistant.reset();
   quickOpen.reset();
   doc.close();
