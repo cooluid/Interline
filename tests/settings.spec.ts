@@ -149,3 +149,34 @@ test("设置窗口记住上次的分栏，可以用方向键切换；关于页�
   await openSettings(page);
   await expect(tab("关于")).toHaveAttribute("aria-selected", "true");
 });
+
+test("模型配置读得慢时，设置窗口照样立即打开", async ({ page }) => {
+  await openFixture(page, "?model");
+  await page.evaluate(() => window.fixture.holdNext("get_model_settings"));
+  const dialog = await openSettings(page, "外观");
+  // The rest of the settings work while the model settings are still being read.
+  await dialog.getByText("深色", { exact: true }).click();
+  await expect(root(page)).toHaveAttribute("data-theme", "dark");
+
+  await dialog.getByRole("tab", { name: "提交说明" }).click();
+  await expect(dialog.locator("#send-notice")).toHaveText("正在读取模型配置…");
+  await expect(dialog.getByRole("button", { name: "保存设置" })).toBeDisabled();
+  await page.evaluate(() => window.fixture.finishHeld());
+  await expect(dialog.getByLabel("模型", { exact: true })).toHaveValue(
+    "fixture",
+  );
+  await expect(dialog.getByRole("button", { name: "保存设置" })).toBeEnabled();
+});
+
+test("读不到模型配置时，只在提交说明一栏报错", async ({ page }) => {
+  await openFixture(page, "?model");
+  const reason = "无法读取系统凭据库，请解锁或允许 Interline 访问后重试";
+  await page.evaluate(
+    (text) => window.fixture.failNext("get_model_settings", text),
+    reason,
+  );
+  const dialog = await openSettings(page, "提交说明");
+  await expect(dialog.locator("#model-error")).toHaveText(reason);
+  await expect(dialog.getByLabel("模型", { exact: true })).toBeEnabled();
+  await expect(page.locator("#error")).toBeHidden();
+});

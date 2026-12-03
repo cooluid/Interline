@@ -217,4 +217,5 @@ export const en: Record<keyof typeof zh, Message> = {
   "model.notice":
     "When you generate, the on-disk diff of the selected files is sent to {base}. The API key is kept in the system keychain.",
   "model.noticeNoBase": "the service address you enter",
+  "model.loading": "Reading the model settings…",
 };

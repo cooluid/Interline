@@ -18,6 +18,8 @@ export class ModelSettingsDialog {
   private current: ModelSettings | null = null;
   private result: ModelSettings | null = null;
   private saving = false;
+  // Bumped when the window opens, so a slow read meant for an earlier opening is dropped.
+  private loadId = 0;
 
   constructor(private readonly settings: SettingsDialog) {
     this.dialog = settings.dialog;
@@ -41,24 +43,23 @@ export class ModelSettingsDialog {
   }
 
   /**
-   * Opens the settings window with `current` in the model form, at `section`. Resolves when
-   * the window closes, to the model settings saved meanwhile, if any.
+   * Opens the settings window at `section`, with `current` in the model form, or, when it is
+   * `undefined`, the saved settings read while the window is already open. Resolves when the
+   * window closes, to the model settings saved meanwhile, if any.
    */
   edit(
-    current: ModelSettings | null,
+    current: ModelSettings | null | undefined,
     generate: boolean,
     section: Section | "last" = "model",
   ): Promise<ModelSettings | null> {
     if (this.open) return Promise.resolve(null);
-    this.current = current;
+    const id = ++this.loadId;
     this.result = null;
-    this.provider.value = current?.provider ?? deepSeek.provider;
-    this.selectProvider();
     el("model-error").hidden = true;
-    button("clear-model").hidden = !current;
     button("save-model").textContent = generate
       ? t("model.saveAndGenerate")
       : t("model.save");
+    this.fill(current ?? null);
     const done = new Promise<ModelSettings | null>((resolve) => {
       this.dialog.addEventListener(
         "close",
@@ -70,7 +71,47 @@ export class ModelSettingsDialog {
       );
     });
     this.settings.show(section);
+    // A read still pending from an earlier opening must not leave the form disabled.
+    if (current === undefined) void this.load(id);
+    else this.setBusy(false);
     return done;
+  }
+
+  private fill(current: ModelSettings | null) {
+    this.current = current;
+    this.provider.value = current?.provider ?? deepSeek.provider;
+    this.selectProvider();
+    button("clear-model").hidden = !current;
+  }
+
+  /**
+   * Reads the saved settings without holding up the window: the rest of the settings must
+   * open even if this is slow or fails.
+   */
+  private async load(id: number) {
+    this.setBusy(true);
+    el("send-notice").textContent = t("model.loading");
+    try {
+      const current = await api.modelSettings();
+      if (id === this.loadId && this.open) this.fill(current);
+    } catch (error) {
+      if (id !== this.loadId || !this.open) return;
+      el("model-error").textContent = String(error);
+      el("model-error").hidden = false;
+      this.updateNotice();
+    } finally {
+      if (id === this.loadId) this.setBusy(false);
+    }
+  }
+
+  private setBusy(busy: boolean) {
+    el("model-form")
+      .querySelectorAll<
+        HTMLInputElement | HTMLButtonElement | HTMLSelectElement
+      >("button, input, select")
+      .forEach((control) => {
+        control.disabled = busy;
+      });
   }
 
   private selectProvider() {
@@ -104,13 +145,7 @@ export class ModelSettingsDialog {
   private async write(remove: boolean) {
     if (this.saving) return;
     this.saving = true;
-    const form = el<HTMLFormElement>("model-form");
-    const controls = form.querySelectorAll<
-      HTMLInputElement | HTMLButtonElement | HTMLSelectElement
-    >("button, input, select");
-    controls.forEach((control) => {
-      control.disabled = true;
-    });
+    this.setBusy(true);
     try {
       if (remove) {
         await api.clearModel();
@@ -131,9 +166,7 @@ export class ModelSettingsDialog {
       el("model-error").hidden = false;
     } finally {
       this.saving = false;
-      controls.forEach((control) => {
-        control.disabled = false;
-      });
+      this.setBusy(false);
     }
   }
 }

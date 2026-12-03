@@ -149,7 +149,7 @@ mockIPC(
       calls.push({ command, args: input });
     switch (command) {
       case "get_model_settings":
-        return modelSettings;
+        return operation(command, () => {}).then(() => modelSettings);
       case "save_model_settings": {
         modelSettings = input.settings as ModelSettings;
         return modelSettings;

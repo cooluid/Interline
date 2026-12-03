@@ -199,4 +199,5 @@ export const zh = {
   "model.notice":
     "点击生成时，所选文件的磁盘差异将发送到 {base}。API Key 保存在系统凭据库。",
   "model.noticeNoBase": "填写的服务地址",
+  "model.loading": "正在读取模型配置…",
 } satisfies Record<string, Message>;

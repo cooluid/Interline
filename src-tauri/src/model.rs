@@ -3,18 +3,19 @@ use keyring::{Entry, Error as KeyringError};
 use reqwest::{redirect::Policy, Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Provider {
     DeepSeek,
     Custom,
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSettings {
     provider: Provider,
@@ -102,9 +103,52 @@ fn read(entry: &Entry) -> Result<Option<Profile>, String> {
     }
 }
 
+/// A plain copy of the public settings, so that showing them never touches the credential
+/// store: on macOS every rebuilt app has to ask before it may read the store again. The
+/// credential stays the authority; this copy only feeds the settings form.
+fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("commit-model.json"))
+        .map_err(|_| {
+            tr!(
+                "找不到应用的配置目录",
+                "Couldn't find the app's settings folder"
+            )
+            .into()
+        })
+}
+
+fn write_settings(path: &Path, settings: &ModelSettings) -> Result<(), String> {
+    let failed =
+        || -> String { tr!("无法保存模型配置", "Couldn't save the model settings").into() };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|_| failed())?;
+    }
+    let raw = serde_json::to_vec_pretty(settings).map_err(|_| failed())?;
+    std::fs::write(path, raw).map_err(|_| failed())
+}
+
+/// The public settings: from the plain copy, or once from the credential, which then gets
+/// copied for next time.
+fn load_settings(path: &Path, vault: &Entry) -> Result<Option<ModelSettings>, String> {
+    if let Some(settings) = std::fs::read(path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<ModelSettings>(&raw).ok())
+    {
+        return Ok(Some(settings));
+    }
+    let settings = read(vault)?.map(|profile| profile.settings);
+    if let Some(settings) = &settings {
+        // Only a convenience: the next read asks the credential store again if this fails.
+        let _ = write_settings(path, settings);
+    }
+    Ok(settings)
+}
+
 #[tauri::command]
 pub async fn get_model_settings(app: AppHandle) -> Result<Option<ModelSettings>, String> {
-    blocking(move || Ok(read(&entry(&app)?)?.map(|p| p.settings))).await
+    blocking(move || load_settings(&settings_path(&app)?, &entry(&app)?)).await
 }
 
 #[tauri::command]
@@ -113,7 +157,12 @@ pub async fn save_model_settings(
     settings: ModelSettings,
     key: Option<String>,
 ) -> Result<ModelSettings, String> {
-    blocking(move || save_profile(&entry(&app)?, settings, key)).await
+    blocking(move || {
+        let saved = save_profile(&entry(&app)?, settings, key)?;
+        write_settings(&settings_path(&app)?, &saved)?;
+        Ok(saved)
+    })
+    .await
 }
 
 fn save_profile(
@@ -148,13 +197,23 @@ fn save_profile(
 
 #[tauri::command]
 pub async fn clear_model_settings(app: AppHandle) -> Result<(), String> {
-    blocking(move || match entry(&app)?.delete_credential() {
-        Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
-        Err(_) => Err(tr!(
-            "无法移除系统凭据库中的配置",
-            "Couldn't remove the settings from the system credential store"
-        )
-        .into()),
+    blocking(move || {
+        match entry(&app)?.delete_credential() {
+            Ok(()) | Err(KeyringError::NoEntry) => {}
+            Err(_) => {
+                return Err(tr!(
+                    "无法移除系统凭据库中的配置",
+                    "Couldn't remove the settings from the system credential store"
+                )
+                .into())
+            }
+        }
+        match std::fs::remove_file(settings_path(&app)?) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(tr!("无法移除模型配置", "Couldn't remove the model settings").into())
+            }
+            _ => Ok(()),
+        }
     })
     .await
 }
@@ -332,6 +391,27 @@ mod tests {
             base_url: base.into(),
             model: model.into(),
         }
+    }
+
+    #[test]
+    fn shows_settings_without_reading_the_credential_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config/commit-model.json");
+        let vault = Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()));
+        assert_eq!(load_settings(&path, &vault), Ok(None));
+
+        // A profile saved before the plain copy existed is copied on first read.
+        let settings = custom("https://model.example/v1", "m1");
+        save_profile(&vault, settings.clone(), Some("secret".into())).unwrap();
+        assert_eq!(load_settings(&path, &vault), Ok(Some(settings.clone())));
+        assert!(path.exists());
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("secret"));
+
+        // From then on the credential store is not asked, even when it would refuse.
+        let refusing =
+            Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()));
+        refusing.set_password("not json").unwrap();
+        assert_eq!(load_settings(&path, &refusing), Ok(Some(settings)));
     }
 
     #[test]

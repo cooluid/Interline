@@ -13,7 +13,6 @@ export class CommitAssistant {
   private request?: symbol;
   private candidate = "";
   private filled = "";
-  private opening = false;
 
   constructor(
     private workspace: Workspace,
@@ -66,21 +65,13 @@ export class CommitAssistant {
     el("suggested-text").textContent = this.candidate;
   }
 
+  /** Opens the settings at once; the model form fills in when its settings have been read. */
   async configure() {
-    if (this.settings.open || this.opening) return;
-    // Only the read below needs guarding: once the window is open, `settings.open` says so,
-    // and the window can be opened again as soon as it closes.
-    this.opening = true;
-    let current;
-    try {
-      current = await api.modelSettings();
-    } finally {
-      this.opening = false;
-    }
+    if (this.settings.open) return;
     // A request started with the previous profile must not update this composer.
     this.request = undefined;
     this.render();
-    await this.settings.edit(current, false, "last");
+    await this.settings.edit(undefined, false, "last");
   }
 
   private fill(text: string) {
@@ -92,13 +83,7 @@ export class CommitAssistant {
   }
 
   async generate() {
-    if (
-      this.request ||
-      this.opening ||
-      this.settings.open ||
-      this.operations.busy
-    )
-      return;
+    if (this.request || this.settings.open || this.operations.busy) return;
     const paths = this.workspace.selected,
       root = this.workspace.root;
     if (!paths.length || !root) return;
