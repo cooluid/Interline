@@ -21,14 +21,52 @@ const disk = new Map([
 const tooLarge = new Set(["huge.log"]);
 /** Files deleted from the fake disk, which then read as missing. */
 const removed = new Set<string>();
+/** Committed copies that differ from the disk in more than the usual way. */
+const heads = new Map<string, string>();
 const head = (path: string) =>
   path === "short.txt"
     ? null
-    : (disk.get(path) ?? "").replace("Line 1000\n", "Previous value\n");
+    : (heads.get(path) ??
+      (disk.get(path) ?? "").replace("Line 1000\n", "Previous value\n"));
 const changes: Record<string, Change> = {
   "short.txt": { status: "A", oldPath: null },
   "large.txt": { status: "M", oldPath: null },
 };
+
+/**
+ * `?big`: a project the size of a large repository, to measure speed: 50,000 files in
+ * nested folders, about 650 of them changed, and a 30,000-line file with 600 changed lines.
+ */
+if (options.has("big")) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const kinds = [".ts", ".tsx", ".js", ".json", ".md", ".css", ".rs", ".go"];
+  for (let a = 0; a < 25; a++)
+    for (let b = 0; b < 20; b++)
+      for (let c = 0; c < 4; c++)
+        for (let i = 0; i < 25; i++) {
+          const path = `pkg${pad(a)}/mod${pad(b)}/part${c}/file${pad(i)}${kinds[(a + b + i) % kinds.length]}`;
+          disk.set(path, `first line of ${path}\nsecond line\nthird line\n`);
+          if (c === 0 && b % 2 === 0 && i < 2) {
+            changes[path] = { status: "M", oldPath: null };
+            heads.set(path, `first line of ${path}\nsecond line\n`);
+          }
+        }
+  for (let i = 0; i < 150; i++) {
+    disk.set(`new/note${i}.txt`, "new\n");
+    changes[`new/note${i}.txt`] = { status: "A", oldPath: null };
+  }
+  const huge = Array.from(
+    { length: 30000 },
+    (_, k) => `export const value${k} = ${k} * 2;`,
+  );
+  heads.set("big/huge.ts", huge.join("\n") + "\n");
+  disk.set(
+    "big/huge.ts",
+    huge.map((line, k) => (k % 50 ? line : line + " // edited")).join("\n") +
+      "\n",
+  );
+  changes["big/huge.ts"] = { status: "M", oldPath: null };
+}
 const branch: Omit<Snapshot, "changes"> = {
   branch: "main",
   upstream: "origin/main",
@@ -85,6 +123,8 @@ const fixture = {
     encoded.set(path, { encoding, bom, readings });
     disk.set(path, (encoding && readings[encoding]) ?? "");
   },
+  /** Sets the committed copy of a file. */
+  setHead: (path: string, text: string) => void heads.set(path, text),
   /** Adds or replaces a change in the fake repository. */
   setChange: (path: string, change: Change) => void (changes[path] = change),
   /** Reports a file system change the way the Rust watcher does. */

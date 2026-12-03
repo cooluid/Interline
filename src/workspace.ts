@@ -1,5 +1,9 @@
 import { api, emptySnapshot, type Project, type Snapshot } from "./api";
 
+function samePaths(a: string[], b: string[]) {
+  return a.length === b.length && a.every((path, i) => path === b[i]);
+}
+
 export type Scope = "changes" | "files";
 
 /** The open project and what the sidebar lists for it. */
@@ -37,11 +41,18 @@ export class Workspace {
     const status = this.change(path)?.status;
     return !!status && status !== "U" && status !== "N";
   }
+  /** Worked out once per snapshot: the status bar asks on every keystroke. */
   get committablePaths() {
-    return Object.keys(this.snapshot.changes).filter((path) =>
-      this.committable(path),
-    );
+    if (this.committableFor !== this.snapshot) {
+      this.committableFor = this.snapshot;
+      this.committableCache = Object.keys(this.snapshot.changes).filter(
+        (path) => this.committable(path),
+      );
+    }
+    return this.committableCache;
   }
+  private committableFor?: Snapshot;
+  private committableCache: string[] = [];
   get selected() {
     return this.committablePaths.filter((path) => !this.excluded.has(path));
   }
@@ -93,7 +104,7 @@ export class Workspace {
       const listing = await api.listFiles(root);
       if (stale()) return;
       if (
-        JSON.stringify(this.files) !== JSON.stringify(listing.paths) ||
+        !samePaths(this.files, listing.paths) ||
         this.filesTruncated !== listing.truncated
       ) {
         this.files = listing.paths;

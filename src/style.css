@@ -384,9 +384,19 @@ aside {
   background: var(--rail);
 }
 .tree-area {
+  position: relative;
   overflow: auto;
   flex: 1;
   padding: 0 7px 14px;
+}
+/* Only the rows in view exist; each is placed at its own offset in the full list. */
+#tree {
+  position: relative;
+}
+#tree > * {
+  position: absolute;
+  left: 0;
+  right: 0;
 }
 .tree-message {
   font-size: 12px;

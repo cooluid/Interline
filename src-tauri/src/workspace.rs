@@ -2,9 +2,9 @@ use crate::{search_path, text};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
 /// Files above this size, in the work tree or in HEAD, are not loaded as text.
@@ -558,7 +558,68 @@ fn read_work_tree(target: &Path) -> Result<Contents, String> {
     }
 }
 
+/// Reads the committed copy of `path` with one Git process: `cat-file --batch` gives the
+/// size before the content, so a copy over the limit is not read at all.
 fn read_head(root: &Path, path: &str) -> Result<Contents, String> {
+    // The batch protocol is line based; a name with a line break takes two processes.
+    if path.contains('\n') {
+        return read_head_by_name(root, path);
+    }
+    let failed = io_error(tr!("无法读取 Git 原文", "Couldn't read the committed copy"));
+    let mut child = command(root)?
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(io_error(tr!("无法运行 Git", "Couldn't run Git")))?;
+    let read = (|| {
+        let mut input = child
+            .stdin
+            .take()
+            .ok_or_else(|| failed(io::ErrorKind::BrokenPipe.into()))?;
+        input
+            .write_all(format!("HEAD:{path}\n").as_bytes())
+            .map_err(&failed)?;
+        // Closing the input lets Git exit after this one object.
+        drop(input);
+        let mut output = BufReader::new(
+            child
+                .stdout
+                .take()
+                .ok_or_else(|| failed(io::ErrorKind::BrokenPipe.into()))?,
+        );
+        let mut header = String::new();
+        output.read_line(&mut header).map_err(&failed)?;
+        // "<id> blob <size>" for a file; "<name> missing" otherwise, and another type for a
+        // folder or a submodule.
+        let fields: Vec<&str> = header.split_whitespace().collect();
+        let [_, "blob", size] = fields.as_slice() else {
+            return Ok(Contents::Missing);
+        };
+        let size: u64 = size.parse().map_err(|_| {
+            tr!(
+                "无法读取 Git 原文大小",
+                "Couldn't read the size of the committed copy"
+            )
+        })?;
+        if size > MAX_TEXT_BYTES {
+            return Ok(Contents::TooLarge);
+        }
+        let mut bytes = Vec::with_capacity(size as usize);
+        output.take(size).read_to_end(&mut bytes).map_err(&failed)?;
+        if bytes.len() as u64 != size {
+            return Err(tr!("Git 原文读取不完整", "The committed copy was cut short").into());
+        }
+        Ok(Contents::Bytes(bytes))
+    })();
+    // Git may still be writing a copy that was too large to read.
+    let _ = child.kill();
+    let _ = child.wait();
+    read
+}
+
+fn read_head_by_name(root: &Path, path: &str) -> Result<Contents, String> {
     let spec = format!("HEAD:{path}");
     let size = git(root, &["cat-file", "-s", &spec])?;
     if !size.status.success() {
@@ -989,6 +1050,54 @@ mod tests {
         assert_eq!(doc.encoding.as_deref(), Some("GBK"));
         assert_eq!(doc.base.as_deref(), Some("中文\n"));
         assert!(!doc.binary);
+    }
+
+    #[test]
+    fn reads_committed_copies_with_one_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "{args:?}");
+        run(&["init", "-q"]);
+        fs::write(root.join("note.txt"), "before\n").unwrap();
+        fs::create_dir(root.join("folder")).unwrap();
+        fs::write(root.join("folder/inside.txt"), "x\n").unwrap();
+        fs::write(root.join("line\nbreak.txt"), "odd name\n").unwrap();
+        let big = fs::File::create(root.join("big.log")).unwrap();
+        big.set_len(MAX_TEXT_BYTES + 1).unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "first",
+        ]);
+        let bytes = |contents| match contents {
+            Contents::Bytes(bytes) => String::from_utf8(bytes).unwrap(),
+            _ => panic!("expected the committed text"),
+        };
+        assert_eq!(bytes(read_head(&root, "note.txt").unwrap()), "before\n");
+        assert_eq!(
+            bytes(read_head(&root, "line\nbreak.txt").unwrap()),
+            "odd name\n"
+        );
+        assert!(matches!(
+            read_head(&root, "big.log").unwrap(),
+            Contents::TooLarge
+        ));
+        assert!(matches!(
+            read_head(&root, "new.txt").unwrap(),
+            Contents::Missing
+        ));
+        // A folder has no committed text of its own.
+        assert!(matches!(
+            read_head(&root, "folder").unwrap(),
+            Contents::Missing
+        ));
     }
 
     #[test]

@@ -9,7 +9,7 @@ import { preferences } from "./preferences";
 import { currentLocale, t } from "./i18n";
 import type { DocumentSession } from "./document-session";
 import { operationLabels, type Operations } from "./operations";
-import { renderTree } from "./tree";
+import { FileTree } from "./tree";
 import type { Workspace } from "./workspace";
 
 export interface ViewActions {
@@ -133,6 +133,8 @@ function renderBranchActions(
 
 /** Writes workspace, document and operation state into the page. */
 export class View {
+  readonly fileTree = new FileTree(el("tree"), el("tree-area"));
+
   constructor(
     private readonly workspace: Workspace,
     private readonly doc: DocumentSession,
@@ -283,7 +285,7 @@ export class View {
       t(listView ? "changesView.tree" : "changesView.list"),
     );
     el("tree-message").textContent = treeMessage(workspace);
-    renderTree(el("tree"), {
+    this.fileTree.render({
       paths,
       changes: snapshot.changes,
       current: doc.path,

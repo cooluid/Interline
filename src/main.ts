@@ -31,7 +31,6 @@ import { QuickOpen } from "./quick-open";
 import { forgetProject, onRecentChange, rememberProject } from "./recent";
 import { SettingsDialog } from "./settings-dialog";
 import { describeSidebar, setUpSidebar, toggleSidebar } from "./sidebar";
-import { focusPath, navigateTree } from "./tree";
 import { View } from "./view";
 import { Workspace, type Scope } from "./workspace";
 
@@ -102,7 +101,7 @@ const view: View = new View(workspace, doc, operations, {
   toggle: (path) => {
     workspace.toggle(path);
     view.tree();
-    focusPath(el("tree"), path);
+    view.fileTree.focus(path);
   },
 });
 
@@ -122,9 +121,7 @@ async function openFromQuickOpen(path: string) {
   if (workspace.paths.includes(path)) workspace.reveal(path);
   else await workspace.setScope("files", path);
   view.tree();
-  el("tree")
-    .querySelector('[data-path="' + CSS.escape(path) + '"]')
-    ?.scrollIntoView({ block: "nearest" });
+  view.fileTree.scrollTo(path);
   doc.editor?.focus();
 }
 
@@ -319,7 +316,7 @@ button("diff-mode").onclick = () => doc.show("diff");
 button("edit-mode").onclick = () => doc.show("edit");
 
 el("tree").onkeydown = (event) =>
-  navigateTree(event, el("tree"), (path) => {
+  view.fileTree.navigate(event, (path) => {
     if (!doc.dirty) run(() => doc.select(path));
   });
 window.addEventListener("keydown", (e) => {
