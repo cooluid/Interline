@@ -23,8 +23,31 @@ npm run tauri build -- --bundles app
 
 用 ⌘O（Windows/Linux 为 Ctrl+O）打开文件夹。Git 项目默认打开改动树，普通文件夹默认打开全部文件。改动对照比较工作区和当前提交；切换到「文件内容」后可以编辑 UTF-8 文本并用 ⌘S 或 Ctrl+S 保存。
 
+超过 10 MB 的文件只显示提示，不载入编辑器。找不到 Git 时，仓库按普通文件夹打开并给出提示。macOS 上会依次查找 `PATH`、`/opt/homebrew/bin`、`/usr/local/bin`；只有安装了 Xcode 命令行工具时才使用 `/usr/bin/git`。
+
+## 检查与测试
+
+| 命令                                         | 内容                                      |
+| -------------------------------------------- | ----------------------------------------- |
+| `npm run lint`                               | Prettier 格式检查和 TypeScript 类型检查   |
+| `npm run format`                             | 按 Prettier 格式化                        |
+| `npm test`                                   | Playwright 界面回归测试（使用模拟的后端） |
+| `cd src-tauri && cargo fmt --check`          | Rust 格式检查                             |
+| `cd src-tauri && cargo clippy --all-targets` | Rust 静态检查                             |
+| `cd src-tauri && cargo test`                 | Rust 单元测试                             |
+
+首次运行界面测试前执行 `npm run test:setup` 下载 Chromium。已经装有 Google Chrome 时，也可以用 `PLAYWRIGHT_CHANNEL=chrome npm test` 直接使用它。Rust 编译需要先有 `dist/`，首次请运行一次 `npm run build`。
+
+每次推送和拉取请求都会在 GitHub Actions 上运行以上检查，Rust 部分覆盖 Linux、macOS 和 Windows。
+
+## 版本
+
+版本号以 `package.json` 为准，`tauri.conf.json` 直接引用它。`src-tauri/Cargo.toml` 需要手动保持一致，`npm run check:version` 会检查两者是否相同。
+
 ## 维护
 
-[文档与视图架构](docs/architecture.md) 说明工作文本、磁盘快照和 Git 原文各由谁持有，以及后台刷新如何处理未保存的修改。
+[文档与视图架构](docs/architecture.md) 说明各模块持有的状态、后台刷新如何处理未保存的修改，以及打开不受信任仓库时的防护。
 
-首次运行界面回归测试时执行 `npx playwright install chromium`，随后使用 `npm test`。
+## 许可证
+
+[MIT](LICENSE)

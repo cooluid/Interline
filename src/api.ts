@@ -1,0 +1,48 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type ChangeStatus = "A" | "M" | "D" | "R" | "U";
+export interface Change {
+  status: ChangeStatus;
+  oldPath: string | null;
+}
+export interface Project {
+  root: string;
+  name: string;
+  git: boolean;
+  /** Set when the folder looks like a repository but opened as a plain folder. */
+  warning: string | null;
+}
+export interface Snapshot {
+  branch: string | null;
+  changes: Record<string, Change>;
+}
+export interface FileData {
+  text: string | null;
+  base: string | null;
+  exists: boolean;
+  binary: boolean;
+  tooLarge: boolean;
+}
+
+/** Matches `MAX_TEXT_BYTES` in `src-tauri/src/workspace.rs`. */
+export const TEXT_LIMIT_MB = 10;
+
+export const changeLabels: Record<ChangeStatus, string> = {
+  A: "新增",
+  M: "修改",
+  D: "删除",
+  R: "重命名",
+  U: "冲突",
+};
+
+export const emptySnapshot = (): Snapshot => ({ branch: null, changes: {} });
+
+export const api = {
+  openProject: (path: string) => invoke<Project>("open_project", { path }),
+  readChanges: (root: string) => invoke<Snapshot>("read_changes", { root }),
+  listFiles: (root: string) => invoke<string[]>("list_files", { root }),
+  readDocument: (root: string, path: string, basePath: string | null) =>
+    invoke<FileData>("read_document", { root, path, basePath }),
+  saveDocument: (root: string, path: string, before: string, after: string) =>
+    invoke<void>("save_document", { root, path, before, after }),
+};

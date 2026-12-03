@@ -1,470 +1,175 @@
 import "./style.css";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, confirm } from "@tauri-apps/plugin-dialog";
-import { DocumentEditor, type DocumentMode } from "./document-editor";
-import { fileExtensions } from "./editor";
-import { el, iconsInPage, labels, renderTree, type Change } from "./ui";
+import { button, el, iconsInPage } from "./dom";
+import { DocumentSession } from "./document-session";
+import { focusPath, navigateTree } from "./tree";
+import { View } from "./view";
+import { Workspace, type Scope } from "./workspace";
 
-interface Project {
-  root: string;
-  name: string;
-  git: boolean;
-}
-interface Snapshot {
-  branch: string | null;
-  changes: Record<string, Change>;
-}
-interface FileData {
-  text: string | null;
-  base: string | null;
-  exists: boolean;
-  binary: boolean;
-}
-let project: Project | undefined;
-let snapshot: Snapshot = { branch: null, changes: {} };
-let allFiles: string[] = [];
-let scope: "changes" | "files" = "changes";
-let path = "";
-let file: FileData | undefined;
-let editor: DocumentEditor | undefined;
-let conflicted = false;
-let loading = false;
-let saving = false;
-let openDialog = false;
-let loadId = 0,
-  mountId = 0,
-  refreshId = 0,
-  filesId = 0;
-let refreshTimer: number | undefined;
-const folded = { changes: new Set<string>(), files: new Set<string>() };
+const PROJECT_KEY = "interline.project";
+const REFRESH_DELAY = 180;
+
 const isMac = navigator.platform.includes("Mac");
+const shortcut = (key: string) => (isMac ? "⌘" : "Ctrl+") + key;
 document.body.classList.toggle("mac", isMac);
-el("open").title = isMac ? "打开项目 (⌘O)" : "打开项目 (Ctrl+O)";
+el("open").title = `打开项目 (${shortcut("O")})`;
+el("save").title = `保存 (${shortcut("S")})`;
 iconsInPage();
 
-function button(id: string) {
-  return el<HTMLButtonElement>(id);
-}
-function dirty() {
-  return !!editor && !!file?.exists && editor.text !== file.text;
-}
-function error(value: unknown) {
-  const box = el("error");
-  box.querySelector("span")!.textContent = String(value);
-  box.hidden = false;
-}
-function run(action: () => Promise<unknown>) {
-  void action().catch(error);
-}
-el("error").querySelector("button")!.onclick = () => {
-  el("error").hidden = true;
-};
-function status() {
-  const change = snapshot.changes[path];
-  el("file-tools").hidden = !editor;
-  button("save").disabled = !dirty() || saving || conflicted;
-  el("save").title = isMac ? "保存 (⌘S)" : "保存 (Ctrl+S)";
-  el("status").textContent = loading
-    ? "正在读取…"
-    : saving
-      ? "正在保存…"
-      : conflicted
-        ? "磁盘内容已变化"
-        : dirty()
-          ? "尚未保存"
-          : file
-            ? "已与磁盘同步"
-            : project
-              ? "正在监听文件改动"
-              : "就绪";
-  el("status").previousElementSibling!.classList.toggle(
-    "unsaved",
-    dirty() || conflicted,
-  );
-  el("conflict").hidden = !conflicted;
-  el("change-label").textContent = change ? labels[change.status] : "";
-  el("change-label").className = change ? "b-" + change.status : "";
-  el("change-label").hidden = !change;
-  el("diff-mode").hidden = !change && !(project?.git && dirty());
-  const mode = editor?.mode;
-  for (const [id, active] of [
-    ["diff-mode", mode === "diff"],
-    ["edit-mode", mode === "edit"],
-  ] as const) {
-    button(id).classList.toggle("active", active);
-    button(id).setAttribute("aria-pressed", String(active));
-  }
-  el("edit-mode").hidden = !!file && !file.exists;
-  if (editor && path && !file?.binary) {
-    const { line, column } = editor.cursor;
-    el("cursor").textContent = "行 " + line + "  ·  列 " + column;
-  } else {
-    el("cursor").textContent = "";
-  }
-}
-
-function tree() {
-  const paths = scope === "changes" ? Object.keys(snapshot.changes) : allFiles;
-  el("total").textContent = String(Object.keys(snapshot.changes).length);
-  el("changes").classList.toggle("active", scope === "changes");
-  el("files").classList.toggle("active", scope === "files");
-  button("changes").disabled = !project?.git;
-  button("files").disabled = !project;
-  el("tree-message").textContent = !project
-    ? ""
-    : paths.length
-      ? ""
-      : scope === "changes"
-        ? "没有待查看的改动"
-        : "文件夹中没有可浏览的文件";
-  el("branch").textContent =
-    snapshot.branch || (project ? "本地文件夹" : "本地工作区");
-  renderTree(
-    paths,
-    snapshot.changes,
-    path,
-    folded[scope],
-    scope === "changes",
-    (p) => run(() => selectFile(p)),
-    (p) => {
-      const set = folded[scope];
-      if (set.has(p)) set.delete(p);
-      else set.add(p);
-      tree();
-      el("tree")
-        .querySelector<HTMLButtonElement>('[data-path="' + CSS.escape(p) + '"]')
-        ?.focus();
-    },
-  );
-  el("welcome").hidden = !!project;
-  el("no-file").hidden = !project || !!path;
-  el("document").hidden = !path;
-  el("file-location").hidden = !path;
-  const clean = scope === "changes" && !paths.length;
-  el("empty-title").textContent = clean ? "工作区干净" : "选择一个文件";
-  el("empty-detail").textContent = clean
-    ? "保存文件后，改动会出现在这里。"
-    : "从左侧文件树打开文件。";
-  el("browse").hidden = scope === "files";
-  status();
-}
-
-function unmountEditor() {
-  ++mountId;
-  editor?.destroy();
-  editor = undefined;
-}
-
-async function mountEditor(mode: DocumentMode) {
-  unmountEditor();
-  const id = mountId;
-  const data = file;
-  el("filename").textContent = path.split("/").pop() ?? "";
-  el("crumb").textContent = path.split("/").slice(0, -1).join(" / ");
-  el("file-location").title = path;
-  const note = data?.binary
-    ? "此文件为二进制或非 UTF-8 编码，无法显示文本。"
-    : "";
-  el("file-note").textContent = note;
-  el("file-note").hidden = !note;
-  el("editor").hidden = !!note;
-  status();
-  if (!data || data.binary) return;
-  const extensions = await fileExtensions(path);
-  if (id !== mountId) return;
-  editor = new DocumentEditor(
-    el("editor"),
-    extensions,
-    data.text ?? "",
-    mode,
-    data.base ?? "",
-    status,
-  );
-  status();
-}
-
-// Called after disk contents have been accepted, including an explicit discard.
-async function acceptDisk(data: FileData) {
-  const mode = !data.exists
-    ? "diff"
-    : snapshot.changes[path]
-      ? (editor?.mode ?? "diff")
-      : "edit";
-  const existenceChanged = data.exists !== file?.exists;
-  file = data;
-  conflicted = false;
-  if (data.binary || !editor) {
-    await mountEditor(mode);
-    return;
-  }
-  const text = data.text ?? "",
-    base = data.base ?? "";
-  if (existenceChanged || text !== editor.text)
-    editor.replaceFromDisk(text, mode, base);
-  else editor.show(mode, base);
-  status();
-}
-
-async function canLeave() {
-  return (
-    !dirty() ||
-    (await confirm("放弃“" + path.split("/").pop() + "”尚未保存的编辑？", {
+const workspace = new Workspace();
+const doc = new DocumentSession(workspace, {
+  container: el("editor"),
+  confirmDiscard: (name) =>
+    confirm(`放弃“${name}”尚未保存的编辑？`, {
       title: "Interline",
       kind: "warning",
       okLabel: "放弃编辑",
       cancelLabel: "继续编辑",
-    }))
-  );
-}
+    }),
+  status: () => view.status(),
+  tree: () => view.tree(),
+  queueRefresh,
+});
+const view: View = new View(workspace, doc, {
+  select: (path) => run(() => doc.select(path)),
+  toggle: (path) => {
+    workspace.toggle(path);
+    view.tree();
+    focusPath(el("tree"), path);
+  },
+});
 
-function read(p: string) {
-  const change = snapshot.changes[p];
-  return invoke<FileData>("read_document", {
-    root: project!.root,
-    path: p,
-    basePath:
-      project!.git && change?.status !== "A" ? change?.oldPath || p : null,
-  });
+function showError(value: unknown) {
+  const box = el("error");
+  box.querySelector("span")!.textContent =
+    value instanceof Error ? value.message : String(value);
+  box.hidden = false;
 }
-
-async function selectFile(p: string) {
-  if (p === path || saving || !(await canLeave())) return;
-  const id = ++loadId;
-  const root = project?.root;
-  loading = true;
-  status();
-  try {
-    const data = await read(p);
-    if (id !== loadId || project?.root !== root) return;
-    path = p;
-    file = data;
-    conflicted = false;
-    const mode =
-      !data.exists || (scope === "changes" && snapshot.changes[p])
-        ? "diff"
-        : "edit";
-    tree();
-    await mountEditor(mode);
-  } finally {
-    if (id === loadId) {
-      loading = false;
-      status();
-    }
-  }
-}
-
-async function refreshFile(revision: number) {
-  if (!path || !file || saving || loading) return;
-  const p = path,
-    id = loadId;
-  const data = await read(p);
-  if (revision !== refreshId || p !== path || id !== loadId || !file || saving)
-    return;
-  if (dirty()) {
-    conflicted = data.text !== file.text || data.exists !== file.exists;
-    file.base = data.base;
-    if (editor) editor.show(editor.mode, file.base ?? "");
-    status();
-    return;
-  }
-  if (!data.exists && !snapshot.changes[p]) {
-    path = "";
-    file = undefined;
-    conflicted = false;
-    ++loadId;
-    unmountEditor();
-    tree();
-    return;
-  }
-  await acceptDisk(data);
+function run(action: () => Promise<unknown>) {
+  void action().catch(showError);
 }
 
 async function refresh() {
-  if (!project) return;
-  const root = project.root,
-    id = ++refreshId;
-  const state = await invoke<Snapshot>("read_changes", { root });
-  if (id !== refreshId || root !== project.root) return;
-  const changed = JSON.stringify(state) !== JSON.stringify(snapshot);
-  snapshot = state;
-  if (scope === "files") {
-    const list = await invoke<string[]>("list_files", { root });
-    if (id !== refreshId || root !== project.root) return;
-    if (JSON.stringify(allFiles) !== JSON.stringify(list)) {
-      allFiles = list;
-      tree();
-    }
-  }
-  if (changed) tree();
-  await refreshFile(id);
-}
-function queueRefresh() {
-  clearTimeout(refreshTimer);
-  refreshTimer = window.setTimeout(() => run(refresh), 180);
+  const result = await workspace.refresh();
+  if (!result) return;
+  if (result.changed) view.tree();
+  await doc.refresh(() => workspace.isLatest(result.revision));
 }
 
-async function setScope(next: typeof scope) {
-  if (!project || (next === "changes" && !project.git)) return;
-  const id = ++filesId,
-    root = project.root;
-  if (next === "files") {
-    const files = await invoke<string[]>("list_files", { root });
-    if (id !== filesId || root !== project?.root) return;
-    allFiles = files;
-    if (path) {
-      const parts = path.split("/");
-      for (let i = 1; i < parts.length; i++)
-        folded.files.add(parts.slice(0, i).join("/"));
+// Bursts of file events collapse into one refresh, and at most one runs at a time.
+let refreshTimer: number | undefined;
+let refreshing = false;
+let refreshAgain = false;
+function queueRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = window.setTimeout(() => run(queuedRefresh), REFRESH_DELAY);
+}
+async function queuedRefresh() {
+  if (refreshing) {
+    refreshAgain = true;
+    return;
+  }
+  refreshing = true;
+  try {
+    await refresh();
+  } finally {
+    refreshing = false;
+    if (refreshAgain) {
+      refreshAgain = false;
+      queueRefresh();
     }
   }
-  scope = next;
-  tree();
+}
+
+async function setScope(next: Scope) {
+  if (await workspace.setScope(next, doc.path)) view.tree();
 }
 
 async function activate(folder: string) {
-  const next = await invoke<Project>("open_project", { path: folder });
-  project = next;
-  ++loadId;
-  ++filesId;
-  ++refreshId;
-  unmountEditor();
-  file = undefined;
-  path = "";
-  conflicted = false;
-  loading = false;
-  allFiles = [];
-  snapshot = { branch: null, changes: {} };
-  folded.files.clear();
-  folded.changes.clear();
-  scope = next.git ? "changes" : "files";
-  el("project-name").textContent = next.name;
+  const next = await workspace.open(folder);
+  doc.close();
   el("error").hidden = true;
-  tree();
-  localStorage.setItem("interline.project", next.root);
+  view.tree();
+  localStorage.setItem(PROJECT_KEY, next.root);
+  if (next.warning) showError(next.warning);
   await refresh();
-  const first = Object.keys(snapshot.changes)[0];
-  if (scope === "changes" && first && !path) await selectFile(first);
+  const first = Object.keys(workspace.snapshot.changes)[0];
+  if (workspace.scope === "changes" && first && !doc.path)
+    await doc.select(first);
 }
+
+let choosing = false;
 async function chooseProject() {
-  if (openDialog || saving) return;
-  openDialog = true;
+  if (choosing || doc.saving) return;
+  choosing = true;
   try {
     const folder = await open({
       directory: true,
       multiple: false,
       title: "打开项目文件夹",
     });
-    if (folder && (await canLeave())) await activate(folder);
+    if (folder && (await doc.canLeave())) await activate(folder);
   } finally {
-    openDialog = false;
+    choosing = false;
   }
 }
-async function save() {
-  if (!dirty() || !editor || !project || !file || saving || conflicted) return;
-  const target = file;
-  const text = editor.text;
-  saving = true;
-  status();
-  try {
-    await invoke("save_document", {
-      root: project.root,
-      path,
-      before: target.text,
-      after: text,
-    });
-    target.text = text;
-  } finally {
-    saving = false;
-    status();
-    queueRefresh();
-  }
-}
-function switchMode(next: DocumentMode) {
-  if (!editor || !file) return;
-  editor.show(next, file.base ?? "");
-  editor.focus();
-  status();
-}
+
 async function reload() {
-  const id = loadId,
-    p = path;
-  if (!(await canLeave()) || id !== loadId) return;
-  const data = await read(p);
-  if (id !== loadId) return;
-  await acceptDisk(data);
-  await refresh();
+  if (await doc.reload()) await refresh();
 }
+
+el("error").querySelector("button")!.onclick = () => {
+  el("error").hidden = true;
+};
 for (const id of ["open", "welcome-open"])
   button(id).onclick = () => run(chooseProject);
 button("changes").onclick = () => run(() => setScope("changes"));
 for (const id of ["files", "browse"])
   button(id).onclick = () => run(() => setScope("files"));
-button("save").onclick = () => run(save);
+button("save").onclick = () => run(() => doc.save());
 button("reload").onclick = () => run(reload);
-button("diff-mode").onclick = () => switchMode("diff");
-button("edit-mode").onclick = () => switchMode("edit");
+button("diff-mode").onclick = () => doc.show("diff");
+button("edit-mode").onclick = () => doc.show("edit");
 
-el("tree").onkeydown = (e) => {
-  const row = (e.target as HTMLElement).closest<HTMLButtonElement>(".tree-row");
-  if (!row) return;
-  const rows = [...el("tree").querySelectorAll<HTMLButtonElement>(".tree-row")],
-    index = rows.indexOf(row);
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    const next =
-      rows[
-        Math.max(
-          0,
-          Math.min(rows.length - 1, index + (e.key === "ArrowDown" ? 1 : -1)),
-        )
-      ];
-    next?.focus();
-    if (next && !next.classList.contains("directory") && !dirty())
-      run(() => selectFile(next.dataset.path!));
-  } else if (
-    e.key === "ArrowRight" &&
-    row.getAttribute("aria-expanded") === "false"
-  )
-    row.click();
-  else if (
-    e.key === "ArrowLeft" &&
-    row.getAttribute("aria-expanded") === "true"
-  )
-    row.click();
-  else return;
-  e.preventDefault();
-};
+el("tree").onkeydown = (event) =>
+  navigateTree(event, el("tree"), (path) => {
+    if (!doc.dirty) run(() => doc.select(path));
+  });
 window.addEventListener("keydown", (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
   const key = e.key.toLowerCase();
   if (key === "o" || key === "s") {
     e.preventDefault();
-    run(key === "o" ? chooseProject : save);
+    run(key === "o" ? chooseProject : () => doc.save());
   }
 });
-tree();
+
 async function start() {
   await listen<string>("workspace-changed", (e) => {
-    if (e.payload === project?.root) queueRefresh();
+    if (e.payload === workspace.root) queueRefresh();
   });
   await getCurrentWindow().onCloseRequested(async (event) => {
-    if (saving || dirty()) {
+    if (doc.saving || doc.dirty) {
       event.preventDefault();
-      if (!saving && (await canLeave())) await getCurrentWindow().destroy();
+      if (!doc.saving && (await doc.canLeave()))
+        await getCurrentWindow().destroy();
     }
   });
   window.addEventListener("focus", () => {
-    if (project) queueRefresh();
+    if (workspace.project) queueRefresh();
   });
-  const previous = localStorage.getItem("interline.project");
+  const previous = localStorage.getItem(PROJECT_KEY);
   if (previous) {
     try {
       await activate(previous);
     } catch (e) {
-      localStorage.removeItem("interline.project");
+      localStorage.removeItem(PROJECT_KEY);
       throw e;
     }
   }
 }
+
+view.tree();
 run(start);

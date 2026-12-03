@@ -1,0 +1,65 @@
+import {
+  createElement,
+  FolderOpen,
+  Folders,
+  GitBranch,
+  ListTree,
+  FileDiff,
+  CodeXml,
+  Save,
+  ArrowRight,
+  ChevronDown,
+  ChevronRight,
+  FolderClosed,
+  FileText,
+  Braces,
+  FileCode,
+  FileJson,
+  type IconNode,
+} from "lucide";
+
+const icons = {
+  "folder-open": FolderOpen,
+  folders: Folders,
+  branch: GitBranch,
+  tree: ListTree,
+  diff: FileDiff,
+  code: CodeXml,
+  save: Save,
+  "arrow-right": ArrowRight,
+  down: ChevronDown,
+  right: ChevronRight,
+  folder: FolderClosed,
+  text: FileText,
+  braces: Braces,
+  script: FileCode,
+  json: FileJson,
+} satisfies Record<string, IconNode>;
+export type IconName = keyof typeof icons;
+
+export function icon(name: IconName) {
+  return createElement(icons[name], {
+    width: "16",
+    height: "16",
+    "stroke-width": "1.65",
+    "aria-hidden": "true",
+  });
+}
+
+export function iconsInPage() {
+  document.querySelectorAll<HTMLElement>("[data-icon]").forEach((node) => {
+    const name = node.dataset.icon!;
+    if (!(name in icons)) throw new Error("Unknown icon: " + name);
+    node.replaceWith(icon(name as IconName));
+  });
+}
+
+export function el<T extends HTMLElement = HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (!node) throw new Error("Missing element #" + id);
+  return node as T;
+}
+
+export function button(id: string) {
+  return el<HTMLButtonElement>(id);
+}

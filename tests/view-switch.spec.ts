@@ -1,17 +1,8 @@
 import { test, expect } from "@playwright/test";
+import { modifier, openFixture } from "./fixture";
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/index.html", async (route) => {
-    const html = await route.fetch();
-    await route.fulfill({
-      response: html,
-      body: (await html.text()).replace(
-        'src="/src/main.ts"',
-        'src="/tests/workspace.ts"',
-      ),
-    });
-  });
-  await page.goto("/index.html");
+  await openFixture(page);
   await expect(page.locator("#branch")).toHaveText("main");
 });
 
@@ -72,7 +63,7 @@ test("切换视图时正文对齐，并保留选区、阅读位置和撤销历�
   await expect(page.locator("#cursor")).toHaveText(reviewCursor!);
   await edit.click();
   const platform = await page.evaluate(() => navigator.platform);
-  const mod = platform.includes("Mac") ? "Meta" : "Control";
+  const mod = await modifier(page);
   await page.keyboard.press(mod + "+z");
   await expect(lines.filter({ hasText: /^Line 80$/ })).toBeVisible();
   await expect(page.locator("#save")).toBeDisabled();

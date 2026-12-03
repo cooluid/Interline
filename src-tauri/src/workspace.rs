@@ -1,34 +1,112 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
 
-#[derive(Serialize, Clone, Debug)]
+/// Files above this size, in the work tree or in HEAD, are not loaded as text.
+/// Keep in sync with `TEXT_LIMIT_MB` in `src/api.ts`.
+pub const MAX_TEXT_BYTES: u64 = 10 * 1024 * 1024;
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    #[serde(rename = "A")]
+    Added,
+    #[serde(rename = "M")]
+    Modified,
+    #[serde(rename = "D")]
+    Deleted,
+    #[serde(rename = "R")]
+    Renamed,
+    #[serde(rename = "U")]
+    Conflicted,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
-    pub status: String,
+    pub status: Status,
     pub old_path: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub branch: Option<String>,
     pub changes: BTreeMap<String, Change>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
     pub text: Option<String>,
     pub base: Option<String>,
     pub exists: bool,
     pub binary: bool,
+    pub too_large: bool,
+}
+
+pub struct Project {
+    pub root: PathBuf,
+    pub git: bool,
+    pub warning: Option<String>,
+}
+
+/// Turns an I/O error into a message for the interface, prefixed with what was being attempted.
+pub fn io_error(action: &str) -> impl Fn(io::Error) -> String + '_ {
+    move |e| {
+        use io::ErrorKind::*;
+        let reason = match e.kind() {
+            NotFound => "文件或文件夹不存在".to_owned(),
+            PermissionDenied => "没有访问权限".to_owned(),
+            AlreadyExists => "目标已存在".to_owned(),
+            IsADirectory => "目标是文件夹".to_owned(),
+            NotADirectory => "路径中有一段不是文件夹".to_owned(),
+            StorageFull => "磁盘空间不足".to_owned(),
+            ReadOnlyFilesystem => "磁盘为只读".to_owned(),
+            ResourceBusy => "文件正被其他程序占用".to_owned(),
+            _ => e.to_string(),
+        };
+        format!("{action}：{reason}")
+    }
+}
+
+/// GUI apps on macOS get a minimal PATH, and `/usr/bin/git` is only a stub that opens an
+/// installer prompt when the developer tools are missing, so look in the usual places first.
+fn git_program() -> Option<&'static Path> {
+    static GIT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    GIT.get_or_init(find_git).as_deref()
+}
+
+fn find_git() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "git.exe" } else { "git" };
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    if cfg!(target_os = "macos") {
+        let stub = Path::new("/usr/bin");
+        dirs.retain(|dir| dir != stub);
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+        let developer_tools = Command::new("/usr/bin/xcode-select")
+            .arg("-p")
+            .output()
+            .is_ok_and(|out| out.status.success());
+        if developer_tools {
+            dirs.push(stub.to_owned());
+        }
+    }
+    if cfg!(windows) {
+        dirs.push(PathBuf::from(r"C:\Program Files\Git\cmd"));
+    }
+    dirs.into_iter()
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
 }
 
 pub fn git(root: &Path, args: &[&str]) -> Result<Output, String> {
-    let mut command = Command::new("git");
+    let program = git_program().ok_or("未找到 Git")?;
+    let mut command = Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -36,26 +114,14 @@ pub fn git(root: &Path, args: &[&str]) -> Result<Output, String> {
     }
     command
         .env("LC_ALL", "C")
+        // Opening a folder must never run programs named by the repository's own config.
+        .args(["-c", "core.fsmonitor=false"])
         .arg("--no-optional-locks")
         .arg("-C")
         .arg(root)
         .args(args)
         .output()
-        .map_err(|e| e.to_string())
-}
-
-pub fn project(path: &str) -> Result<(PathBuf, bool), String> {
-    let folder = fs::canonicalize(path).map_err(|e| e.to_string())?;
-    if !folder.is_dir() {
-        return Err("请选择项目文件夹".into());
-    }
-    if let Ok(out) = git(&folder, &["rev-parse", "--show-toplevel"]) {
-        if out.status.success() {
-            let root = String::from_utf8(out.stdout).map_err(|e| e.to_string())?;
-            return Ok((PathBuf::from(root.trim_end_matches(['\r', '\n'])), true));
-        }
-    }
-    Ok((folder, false))
+        .map_err(io_error("无法运行 Git"))
 }
 
 fn checked_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -63,26 +129,88 @@ fn checked_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     if out.status.success() {
         Ok(out.stdout)
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+        Err(format!(
+            "Git 命令失败：{}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
     }
 }
 
-pub fn snapshot(root: &Path, is_git: bool) -> Result<Snapshot, String> {
-    let mut result = Snapshot {
-        branch: None,
-        changes: BTreeMap::new(),
-    };
-    if !is_git {
-        return Ok(result);
+fn inside_repository(folder: &Path) -> bool {
+    folder.ancestors().any(|dir| dir.join(".git").exists())
+}
+
+pub fn project(path: &str) -> Result<Project, String> {
+    let folder = fs::canonicalize(path).map_err(io_error("无法打开文件夹"))?;
+    if !folder.is_dir() {
+        return Err("请选择项目文件夹".into());
     }
-    let raw = checked_git(
+    let plain = |warning: Option<String>| Project {
+        root: folder.clone(),
+        git: false,
+        warning,
+    };
+    if git_program().is_none() {
+        let warning = inside_repository(&folder)
+            .then(|| "未找到 Git，已按普通文件夹打开。安装 Git 后重新打开即可查看改动。".into());
+        return Ok(plain(warning));
+    }
+    let out = git(&folder, &["rev-parse", "--show-toplevel"])?;
+    if !out.status.success() {
+        let warning = inside_repository(&folder).then(|| {
+            format!(
+                "Git 无法读取这个仓库，已按普通文件夹打开：{}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )
+        });
+        return Ok(plain(warning));
+    }
+    let root = String::from_utf8(out.stdout).map_err(|_| "仓库路径不是有效的 UTF-8")?;
+    Ok(Project {
+        root: PathBuf::from(root.trim_end_matches(['\r', '\n'])),
+        git: true,
+        warning: None,
+    })
+}
+
+/// Filter drivers can run during `git status`. Only drivers from the user's own global or
+/// system config (such as Git LFS) are trusted; those defined by the repository are disabled.
+fn untrusted_filters(root: &Path) -> Result<Vec<String>, String> {
+    let out = git(
         root,
-        &["status", "--porcelain=v1", "-z", "--branch", "-uall"],
+        &["config", "--show-scope", "-z", "--get-regexp", r"^filter\."],
     )?;
+    // Exit code 1 only means that no filter is configured.
+    if !out.status.success() {
+        return Ok(Vec::new());
+    }
+    let mut names = Vec::new();
+    let mut fields = out.stdout.split(|&b| b == 0);
+    while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
+        if scope != b"local" && scope != b"worktree" {
+            continue;
+        }
+        let entry = String::from_utf8_lossy(entry);
+        let key = entry.split('\n').next().unwrap_or_default();
+        if let Some(name) = key
+            .strip_prefix("filter.")
+            .and_then(|rest| rest.rsplit_once('.'))
+            .map(|(name, _)| name.to_owned())
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    Ok(names)
+}
+
+pub fn parse_status(raw: &[u8]) -> Snapshot {
+    let mut result = Snapshot::default();
     let mut rows = raw.split(|&byte| byte == 0).filter(|row| !row.is_empty());
     while let Some(row) = rows.next() {
-        if row.starts_with(b"## ") {
-            let header = String::from_utf8_lossy(&row[3..]);
+        if let Some(header) = row.strip_prefix(b"## ") {
+            let header = String::from_utf8_lossy(header);
             let label = header
                 .strip_prefix("No commits yet on ")
                 .or_else(|| header.strip_prefix("Initial commit on "))
@@ -94,31 +222,55 @@ pub fn snapshot(root: &Path, is_git: bool) -> Result<Snapshot, String> {
             continue;
         }
         let xy = &row[..2];
+        // With -z, a rename or copy is followed by a separate entry holding the source path.
         let old_path = if xy.contains(&b'R') || xy.contains(&b'C') {
             rows.next().map(|s| String::from_utf8_lossy(s).into_owned())
         } else {
             None
         };
         let status = if xy.contains(&b'U') || xy == b"AA" || xy == b"DD" {
-            "U"
+            Status::Conflicted
         } else if xy.contains(&b'D') {
-            "D"
+            Status::Deleted
         } else if xy.contains(&b'R') {
-            "R"
+            Status::Renamed
         } else if xy == b"??" || xy.contains(&b'A') || xy.contains(&b'C') {
-            "A"
+            Status::Added
         } else {
-            "M"
+            Status::Modified
         };
         result.changes.insert(
             String::from_utf8_lossy(&row[3..]).into_owned(),
-            Change {
-                status: status.into(),
-                old_path,
-            },
+            Change { status, old_path },
         );
     }
-    Ok(result)
+    result
+}
+
+pub fn snapshot(root: &Path, is_git: bool) -> Result<Snapshot, String> {
+    if !is_git {
+        return Ok(Snapshot::default());
+    }
+    let overrides: Vec<String> = untrusted_filters(root)?
+        .iter()
+        .flat_map(|name| {
+            ["clean=", "smudge=", "process=", "required=false"]
+                .map(|setting| format!("filter.{name}.{setting}"))
+        })
+        .flat_map(|setting| ["-c".to_owned(), setting])
+        .collect();
+    let mut args: Vec<&str> = overrides.iter().map(String::as_str).collect();
+    // Submodules are listed when their commit changes; looking inside them would run Git
+    // with the submodule's own config.
+    args.extend([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--branch",
+        "-uall",
+        "--ignore-submodules=dirty",
+    ]);
+    Ok(parse_status(&checked_git(root, &args)?))
 }
 
 pub fn files(root: &Path, is_git: bool) -> Result<Vec<String>, String> {
@@ -192,52 +344,287 @@ fn decode(bytes: Vec<u8>) -> Option<String> {
     }
 }
 
+enum Contents {
+    Missing,
+    TooLarge,
+    Bytes(Vec<u8>),
+}
+
+fn read_work_tree(target: &Path) -> Result<Contents, String> {
+    let missing = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
+    let size = match fs::metadata(target) {
+        Ok(meta) => meta.len(),
+        Err(e) if missing(&e) => return Ok(Contents::Missing),
+        Err(e) => return Err(io_error("无法读取文件")(e)),
+    };
+    if size > MAX_TEXT_BYTES {
+        return Ok(Contents::TooLarge);
+    }
+    match fs::read(target) {
+        Ok(bytes) => Ok(Contents::Bytes(bytes)),
+        Err(e) if missing(&e) => Ok(Contents::Missing),
+        Err(e) => Err(io_error("无法读取文件")(e)),
+    }
+}
+
+fn read_head(root: &Path, path: &str) -> Result<Contents, String> {
+    let spec = format!("HEAD:{path}");
+    let size = git(root, &["cat-file", "-s", &spec])?;
+    if !size.status.success() {
+        return Ok(Contents::Missing);
+    }
+    let size: u64 = String::from_utf8_lossy(&size.stdout)
+        .trim()
+        .parse()
+        .map_err(|_| "无法读取 Git 原文大小")?;
+    if size > MAX_TEXT_BYTES {
+        return Ok(Contents::TooLarge);
+    }
+    Ok(Contents::Bytes(checked_git(
+        root,
+        &["cat-file", "blob", &spec],
+    )?))
+}
+
 pub fn document(root: &Path, path: &str, base_path: Option<&str>) -> Result<Document, String> {
     let target = local_path(root, path)?;
-    let data = match fs::read(target) {
-        Ok(bytes) => Some(bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.to_string()),
+    let mut doc = Document {
+        text: None,
+        base: None,
+        exists: true,
+        binary: false,
+        too_large: false,
     };
-    let exists = data.is_some();
-    let text = data.and_then(decode);
-    let mut binary = exists && text.is_none();
-    let base = if let Some(old) = base_path {
-        local_path(root, old)?;
-        let out = git(root, &["show", &format!("HEAD:{old}")])?;
-        if out.status.success() {
-            let decoded = decode(out.stdout);
-            binary |= decoded.is_none();
-            decoded
-        } else {
-            None
+    match read_work_tree(&target)? {
+        Contents::Missing => doc.exists = false,
+        Contents::TooLarge => doc.too_large = true,
+        Contents::Bytes(bytes) => {
+            doc.text = decode(bytes);
+            doc.binary = doc.text.is_none();
         }
-    } else {
-        None
-    };
-    Ok(Document {
-        text,
-        base,
-        exists,
-        binary,
-    })
+    }
+    if let Some(old) = base_path {
+        local_path(root, old)?;
+        match read_head(root, old)? {
+            Contents::Missing => {}
+            Contents::TooLarge => doc.too_large = true,
+            Contents::Bytes(bytes) => {
+                doc.base = decode(bytes);
+                doc.binary |= doc.base.is_none();
+            }
+        }
+    }
+    if doc.too_large {
+        doc.text = None;
+        doc.base = None;
+    }
+    Ok(doc)
 }
 
 pub fn save(root: &Path, path: &str, before: &str, after: &str) -> Result<(), String> {
     let target = local_path(root, path)?;
-    if fs::read(&target).map_err(|e| e.to_string())? != before.as_bytes() {
+    let failed = io_error("无法保存文件");
+    if fs::read(&target).map_err(&failed)? != before.as_bytes() {
         return Err("磁盘上的文件已变化。请先复制需要保留的编辑，再重新载入文件。".into());
     }
-    let permissions = fs::metadata(&target)
-        .map_err(|e| e.to_string())?
-        .permissions();
-    let mut temp =
-        tempfile::NamedTempFile::new_in(target.parent().unwrap()).map_err(|e| e.to_string())?;
-    temp.write_all(after.as_bytes())
-        .map_err(|e| e.to_string())?;
+    let permissions = fs::metadata(&target).map_err(&failed)?.permissions();
+    let parent = target.parent().ok_or("文件路径无效")?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(&failed)?;
+    temp.write_all(after.as_bytes()).map_err(&failed)?;
     temp.as_file()
         .set_permissions(permissions)
-        .map_err(|e| e.to_string())?;
-    temp.persist(target).map_err(|e| e.to_string())?;
+        .map_err(&failed)?;
+    temp.as_file().sync_all().map_err(&failed)?;
+    temp.persist(&target).map_err(|e| failed(e.error))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn changes(snapshot: &Snapshot) -> Vec<(&str, Status, Option<&str>)> {
+        snapshot
+            .changes
+            .iter()
+            .map(|(path, c)| (path.as_str(), c.status, c.old_path.as_deref()))
+            .collect()
+    }
+
+    #[test]
+    fn parses_branch_headers() {
+        let cases: [(&[u8], &str); 4] = [
+            (b"## main...origin/main [ahead 1]\0", "main"),
+            (b"## feature/x\0", "feature/x"),
+            (b"## No commits yet on main\0", "main"),
+            (b"## Initial commit on trunk\0", "trunk"),
+        ];
+        for (raw, branch) in cases {
+            assert_eq!(parse_status(raw).branch.as_deref(), Some(branch));
+        }
+    }
+
+    #[test]
+    fn maps_status_codes() {
+        let raw = b"## main\0 M edited.rs\0?? new.txt\0A  staged.txt\0AM staged-edited.txt\0 D gone.txt\0MD edited-then-deleted.txt\0R  renamed.txt\0original.txt\0UU both.txt\0AA added-twice.txt\0DD deleted-twice.txt\0C  copy.txt\0source.txt\0";
+        assert_eq!(
+            changes(&parse_status(raw)),
+            vec![
+                ("added-twice.txt", Status::Conflicted, None),
+                ("both.txt", Status::Conflicted, None),
+                ("copy.txt", Status::Added, Some("source.txt")),
+                ("deleted-twice.txt", Status::Conflicted, None),
+                ("edited-then-deleted.txt", Status::Deleted, None),
+                ("edited.rs", Status::Modified, None),
+                ("gone.txt", Status::Deleted, None),
+                ("new.txt", Status::Added, None),
+                ("renamed.txt", Status::Renamed, Some("original.txt")),
+                ("staged-edited.txt", Status::Added, None),
+                ("staged.txt", Status::Added, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_paths_with_spaces_and_unicode() {
+        let raw = " M docs/read me.md\0?? 中文/文件.txt\0".as_bytes();
+        let snapshot = parse_status(raw);
+        assert!(snapshot.changes.contains_key("docs/read me.md"));
+        assert!(snapshot.changes.contains_key("中文/文件.txt"));
+    }
+
+    #[test]
+    fn rejects_paths_outside_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        for path in [
+            "",
+            "../x",
+            "a/../../x",
+            "./a",
+            "/etc/passwd",
+            ".git/config",
+            "sub/.GIT/HEAD",
+        ] {
+            assert!(local_path(&root, path).is_err(), "{path} should be refused");
+        }
+        assert_eq!(local_path(&root, "a/b.txt").unwrap(), root.join("a/b.txt"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symbolic_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("link")).unwrap();
+        assert!(local_path(&root, "link/secret.txt").is_err());
+    }
+
+    #[test]
+    fn detects_binary_content() {
+        assert_eq!(decode(b"plain".to_vec()).as_deref(), Some("plain"));
+        assert_eq!(decode(b"nul\0byte".to_vec()), None);
+        assert_eq!(decode(vec![0xff, 0xfe]), None);
+    }
+
+    #[test]
+    fn reads_text_and_reports_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        fs::write(root.join("a.txt"), "hello\r\n").unwrap();
+        let doc = document(&root, "a.txt", None).unwrap();
+        assert_eq!(doc.text.as_deref(), Some("hello\r\n"));
+        assert!(doc.exists && !doc.binary && !doc.too_large);
+        let missing = document(&root, "missing.txt", None).unwrap();
+        assert!(!missing.exists && missing.text.is_none());
+    }
+
+    #[test]
+    fn skips_files_over_the_size_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let file = fs::File::create(root.join("huge.log")).unwrap();
+        file.set_len(MAX_TEXT_BYTES + 1).unwrap();
+        let doc = document(&root, "huge.log", None).unwrap();
+        assert!(doc.exists && doc.too_large && !doc.binary);
+        assert!(doc.text.is_none());
+    }
+
+    #[test]
+    fn saves_only_when_disk_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let file = root.join("a.txt");
+        fs::write(&file, "one").unwrap();
+        save(&root, "a.txt", "one", "two").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "two");
+        assert!(save(&root, "a.txt", "one", "three").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "two");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let file = root.join("run.sh");
+        fs::write(&file, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        save(&root, "run.sh", "#!/bin/sh\n", "#!/bin/sh\necho hi\n").unwrap();
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+
+    #[test]
+    fn translates_common_io_errors() {
+        let message = io_error("无法读取文件")(io::Error::from(io::ErrorKind::NotFound));
+        assert_eq!(message, "无法读取文件：文件或文件夹不存在");
+    }
+
+    /// Builds a repository whose own config names programs that would leave marker files.
+    #[cfg(unix)]
+    fn hostile_repository() -> (tempfile::TempDir, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "git {args:?}");
+        run(&["init", "-q"]);
+        fs::write(root.join("a.txt"), "one\n").unwrap();
+        run(&["add", "a.txt"]);
+        for (script, marker) in [
+            ("fsmonitor.sh", "FSMONITOR_RAN"),
+            ("filter.sh", "FILTER_RAN"),
+        ] {
+            let path = root.join(script);
+            let body = format!("#!/bin/sh\ntouch '{}'\ncat\n", root.join(marker).display());
+            fs::write(&path, body).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let fsmonitor = root.join("fsmonitor.sh");
+        let filter = root.join("filter.sh");
+        run(&["config", "core.fsmonitor", fsmonitor.to_str().unwrap()]);
+        run(&["config", "filter.evil.clean", filter.to_str().unwrap()]);
+        run(&["config", "filter.evil.required", "true"]);
+        fs::write(root.join(".git/info/attributes"), "* filter=evil\n").unwrap();
+        fs::write(root.join("a.txt"), "two\n").unwrap();
+        (dir, root)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_does_not_run_repository_programs() {
+        if git_program().is_none() {
+            eprintln!("git not found, skipping");
+            return;
+        }
+        let (_dir, root) = hostile_repository();
+        let snapshot = snapshot(&root, true).unwrap();
+        assert!(snapshot.changes.contains_key("a.txt"));
+        assert!(!root.join("FSMONITOR_RAN").exists(), "core.fsmonitor ran");
+        assert!(!root.join("FILTER_RAN").exists(), "filter driver ran");
+    }
 }

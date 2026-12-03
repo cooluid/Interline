@@ -1,0 +1,151 @@
+import type { Change } from "./api";
+import { changeLabels } from "./api";
+import { icon, type IconName } from "./dom";
+
+interface Node {
+  name: string;
+  path: string;
+  children?: Map<string, Node>;
+}
+
+export interface TreeOptions {
+  paths: string[];
+  changes: Record<string, Change>;
+  current: string;
+  /** Whether directories start expanded. */
+  defaultOpen: boolean;
+  /** Directories whose open state is the opposite of `defaultOpen`. */
+  toggled: Set<string>;
+  select(path: string): void;
+  toggle(path: string): void;
+}
+
+function build(paths: string[]) {
+  const root = new Map<string, Node>();
+  for (const path of paths) {
+    const parts = path.split("/");
+    let parent = root;
+    parts.forEach((name, index) => {
+      if (!parent.has(name))
+        parent.set(name, {
+          name,
+          path: parts.slice(0, index + 1).join("/"),
+          children: index < parts.length - 1 ? new Map() : undefined,
+        });
+      const children = parent.get(name)!.children;
+      if (children) parent = children;
+    });
+  }
+  return root;
+}
+
+function fileIcon(name: string): IconName {
+  const ext = name.split(".").pop() || "";
+  if (/^(js|ts|tsx|jsx|rs|py)$/.test(ext)) return "script";
+  if (ext === "json") return "json";
+  if (ext === "css") return "braces";
+  return "text";
+}
+
+function row(node: Node, depth: number, open: boolean, options: TreeOptions) {
+  const item = document.createElement("button");
+  item.type = "button";
+  item.className = "tree-row";
+  item.dataset.path = node.path;
+  item.title = node.path;
+  item.style.setProperty("--depth", String(depth));
+  item.setAttribute("role", "treeitem");
+  item.setAttribute("aria-level", String(depth + 1));
+  if (node.children) {
+    item.classList.add("directory");
+    item.setAttribute("aria-expanded", String(open));
+    item.append(
+      icon(open ? "down" : "right"),
+      icon(open ? "folder-open" : "folder"),
+    );
+  } else {
+    const spacer = document.createElement("i");
+    spacer.className = "indent-spacer";
+    item.append(spacer, icon(fileIcon(node.name)));
+    const selected = node.path === options.current;
+    item.classList.toggle("selected", selected);
+    item.setAttribute("aria-selected", String(selected));
+  }
+  const name = document.createElement("span");
+  name.className = "row-name";
+  name.textContent = node.name;
+  item.append(name);
+  const change = options.changes[node.path];
+  if (!node.children && change) {
+    const badge = document.createElement("span");
+    badge.className = "tree-badge b-" + change.status;
+    badge.textContent = change.status;
+    badge.title = changeLabels[change.status];
+    item.append(badge);
+  }
+  item.onclick = () =>
+    node.children ? options.toggle(node.path) : options.select(node.path);
+  return item;
+}
+
+export function focusPath(
+  container: HTMLElement,
+  path: string,
+  preventScroll = false,
+) {
+  container
+    .querySelector<HTMLButtonElement>('[data-path="' + CSS.escape(path) + '"]')
+    ?.focus({ preventScroll });
+}
+
+export function renderTree(container: HTMLElement, options: TreeOptions) {
+  const fragment = document.createDocumentFragment();
+  function append(nodes: Map<string, Node>, depth: number) {
+    const ordered = [...nodes.values()].sort(
+      (a, b) =>
+        Number(!!b.children) - Number(!!a.children) ||
+        a.name.localeCompare(b.name, undefined, { numeric: true }),
+    );
+    for (const node of ordered) {
+      const open = options.defaultOpen !== options.toggled.has(node.path);
+      fragment.append(row(node, depth, open, options));
+      if (node.children && open) append(node.children, depth + 1);
+    }
+  }
+  append(build(options.paths), 0);
+  const focused = container.contains(document.activeElement)
+    ? (document.activeElement as HTMLElement).dataset.path
+    : undefined;
+  container.replaceChildren(fragment);
+  if (focused) focusPath(container, focused, true);
+}
+
+/** Arrow-key navigation; `preview` is called for files reached with Up/Down. */
+export function navigateTree(
+  event: KeyboardEvent,
+  container: HTMLElement,
+  preview: (path: string) => void,
+) {
+  const current = (event.target as HTMLElement).closest<HTMLButtonElement>(
+    ".tree-row",
+  );
+  if (!current) return;
+  const rows = [...container.querySelectorAll<HTMLButtonElement>(".tree-row")];
+  const index = rows.indexOf(current);
+  const expanded = current.getAttribute("aria-expanded");
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const next = rows[Math.max(0, Math.min(rows.length - 1, index + step))];
+    next?.focus();
+    if (next && !next.classList.contains("directory"))
+      preview(next.dataset.path!);
+  } else if (
+    (event.key === "ArrowRight" && expanded === "false") ||
+    (event.key === "ArrowLeft" && expanded === "true")
+  ) {
+    current.click();
+  } else {
+    return;
+  }
+  event.preventDefault();
+}
