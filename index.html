@@ -187,6 +187,22 @@
         <span></span><button aria-label="关闭提示">×</button>
       </div>
     </div>
+    <dialog id="quick-open" aria-label="快速打开文件">
+      <input
+        id="quick-open-input"
+        type="text"
+        role="combobox"
+        aria-label="按文件名查找"
+        aria-autocomplete="list"
+        aria-expanded="true"
+        aria-controls="quick-open-list"
+        placeholder="按文件名查找"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <div id="quick-open-list" role="listbox" aria-label="匹配的文件"></div>
+      <p id="quick-open-note" hidden></p>
+    </dialog>
     <dialog id="settings-dialog" aria-labelledby="settings-title">
       <form id="model-form">
         <h2 id="settings-title">设置</h2>

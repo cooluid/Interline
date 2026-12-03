@@ -60,7 +60,7 @@ function build(paths: string[]) {
   return root;
 }
 
-function fileIcon(name: string): IconName {
+export function fileIcon(name: string): IconName {
   const ext = name.split(".").pop() || "";
   if (/^(js|ts|tsx|jsx|rs|py)$/.test(ext)) return "script";
   if (ext === "json") return "json";

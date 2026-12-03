@@ -124,6 +124,18 @@ export class Workspace {
     return true;
   }
 
+  /** Opens the directories that lead to `path` in the current scope. */
+  reveal(path: string) {
+    const parts = path.split("/");
+    const toggled = this.toggled[this.scope];
+    for (let i = 1; i < parts.length; i++) {
+      const directory = parts.slice(0, i).join("/");
+      // Directories in the changes scope start open; in the files scope, closed.
+      if (this.scope === "changes") toggled.delete(directory);
+      else toggled.add(directory);
+    }
+  }
+
   toggle(directory: string) {
     const set = this.toggled[this.scope];
     if (!set.delete(directory)) set.add(directory);

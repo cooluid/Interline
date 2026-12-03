@@ -17,6 +17,7 @@ export interface ViewActions {
 }
 
 const DETACHED = "HEAD (no branch)";
+const quickOpenKey = navigator.platform.includes("Mac") ? "⌘P" : "Ctrl+P";
 
 function statusText(
   workspace: Workspace,
@@ -182,8 +183,13 @@ export class View {
     }
 
     if (editor && doc.path) {
-      const { line, column } = editor.cursor;
-      el("cursor").textContent = "行 " + line + "  ·  列 " + column;
+      const { line, column, selections } = editor.cursor;
+      el("cursor").textContent =
+        "行 " +
+        line +
+        "  ·  列 " +
+        column +
+        (selections > 1 ? `  ·  ${selections} 处选择` : "");
     } else {
       el("cursor").textContent = "";
     }
@@ -275,7 +281,7 @@ export class View {
     el("empty-title").textContent = clean ? "工作区干净" : "选择一个文件";
     el("empty-detail").textContent = clean
       ? "保存文件后，改动会出现在这里。"
-      : "从左侧文件树打开文件。";
+      : `从左侧文件树打开文件，或按 ${quickOpenKey} 按名称查找。`;
     el("browse").hidden = scope === "files";
     this.status();
   }

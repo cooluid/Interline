@@ -5,7 +5,12 @@ import {
   type EditorState,
   type Extension,
 } from "@codemirror/state";
-import { comparisonState, editableState } from "./editor";
+import {
+  comparisonState,
+  editableState,
+  openSearch,
+  withCurrentWrap,
+} from "./editor";
 
 export type DocumentMode = "edit" | "diff";
 type Page = {
@@ -55,7 +60,11 @@ export class DocumentEditor {
   get cursor() {
     const { doc, selection } = this.active.state;
     const line = doc.lineAt(selection.main.head);
-    return { line: line.number, column: selection.main.head - line.from + 1 };
+    return {
+      line: line.number,
+      column: selection.main.head - line.from + 1,
+      selections: selection.ranges.length,
+    };
   }
 
   private page(mode: DocumentMode, base: string): Page {
@@ -72,6 +81,8 @@ export class DocumentEditor {
   show(mode: DocumentMode, base: string) {
     const next = this.page(mode, base);
     if (next === this.active) return;
+    // Word wrap may have been switched while this page was hidden.
+    next.state = withCurrentWrap(next.state);
     this.active.scroll = this.view.scrollSnapshot();
     const scroll = next.scroll ?? this.active.scroll;
     // First visit follows the current line. Later visits resume that page's own selection.
@@ -107,6 +118,10 @@ export class DocumentEditor {
 
   focus() {
     this.view.focus();
+  }
+  /** Opens the search panel, as Ctrl+F or ⌘F in the editor would. */
+  find() {
+    openSearch(this.view);
   }
   destroy() {
     this.view.destroy();

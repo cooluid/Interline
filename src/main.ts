@@ -6,6 +6,8 @@ import { button, el, iconsInPage } from "./dom";
 import { DocumentSession } from "./document-session";
 import { CommitAssistant } from "./commit-assistant";
 import { Operations } from "./operations";
+import { api } from "./api";
+import { QuickOpen } from "./quick-open";
 import { focusPath, navigateTree } from "./tree";
 import { View } from "./view";
 import { Workspace, type Scope } from "./workspace";
@@ -54,13 +56,39 @@ const assistant = new CommitAssistant(workspace, operations, () =>
 );
 const view: View = new View(workspace, doc, operations, {
   renderAssistant: () => assistant.render(),
-  select: (path) => run(() => doc.select(path)),
+  select: (path) =>
+    run(async () => {
+      if (await doc.select(path)) quickOpen.remember(path);
+    }),
   toggle: (path) => {
     workspace.toggle(path);
     view.tree();
     focusPath(el("tree"), path);
   },
 });
+
+const quickOpen = new QuickOpen({
+  root: () => workspace.root,
+  list: (root) => api.listFiles(root),
+  changes: () => workspace.snapshot.changes,
+  current: () => doc.path,
+  open: (path) => run(() => openFromQuickOpen(path)),
+});
+
+/** Opens a file found by name, then shows it in the file tree and puts the cursor in it. */
+async function openFromQuickOpen(path: string) {
+  if (!(await doc.select(path))) return;
+  quickOpen.remember(path);
+  // Another file may have been opened while this one loaded.
+  if (doc.path !== path) return;
+  if (workspace.paths.includes(path)) workspace.reveal(path);
+  else await workspace.setScope("files", path);
+  view.tree();
+  el("tree")
+    .querySelector('[data-path="' + CSS.escape(path) + '"]')
+    ?.scrollIntoView({ block: "nearest" });
+  doc.editor?.focus();
+}
 
 function showError(value: unknown) {
   const box = el("error");
@@ -124,6 +152,7 @@ async function setScope(next: Scope) {
 async function activate(folder: string) {
   const next = await workspace.open(folder);
   assistant.reset();
+  quickOpen.reset();
   doc.close();
   el("error").hidden = true;
   view.tree();
@@ -199,6 +228,13 @@ window.addEventListener("keydown", (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
   const key = e.key.toLowerCase();
   if (assistant.settings.open) return;
+  if (key === "p" && (isMac ? e.metaKey : e.ctrlKey)) {
+    // Also keeps the webview from opening its print dialog.
+    e.preventDefault();
+    quickOpen.show();
+    return;
+  }
+  if (quickOpen.open) return;
   if (key === ",") {
     e.preventDefault();
     run(() => assistant.configure());
@@ -207,8 +243,25 @@ window.addEventListener("keydown", (e) => {
   if (key === "o" || key === "s") {
     e.preventDefault();
     run(key === "o" ? chooseProject : save);
+  } else if (
+    key === "f" &&
+    (isMac ? e.metaKey : e.ctrlKey) &&
+    !e.defaultPrevented &&
+    !typingInField(e.target) &&
+    doc.editor
+  ) {
+    // Find also works from the file tree, as in VS Code's editor area.
+    e.preventDefault();
+    doc.editor.find();
   }
 });
+
+/** Text fields of the page itself; the editor handles its own shortcuts first. */
+function typingInField(target: EventTarget | null) {
+  return (
+    target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+  );
+}
 
 async function start() {
   await listen("open-settings", () => run(() => assistant.configure()));

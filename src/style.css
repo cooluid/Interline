@@ -487,6 +487,81 @@ footer {
 .suggestion > div {
   justify-content: flex-end;
 }
+/* Quick open (⌘P), placed near the top like VS Code's. */
+#quick-open {
+  width: min(560px, calc(100vw - 48px));
+  margin: 64px auto auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 18px 60px #2227;
+}
+#quick-open::backdrop {
+  background: #20282033;
+}
+#quick-open-input {
+  display: block;
+  width: 100%;
+  height: 42px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  outline: none;
+}
+#quick-open-list {
+  max-height: min(420px, calc(100vh - 220px));
+  overflow-y: auto;
+  padding: 4px;
+}
+#quick-open-list:empty {
+  display: none;
+}
+.quick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.quick-row[aria-selected="true"] {
+  background: var(--selected);
+}
+.quick-row > svg {
+  color: var(--muted);
+}
+.quick-name {
+  flex: none;
+}
+.quick-folder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--muted);
+}
+.quick-row mark {
+  color: var(--accent);
+  background: none;
+  font-weight: 650;
+}
+#quick-open-note {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
 #settings-dialog {
   width: min(400px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
@@ -906,6 +981,133 @@ footer {
   font-size: 11px;
   text-align: left;
   padding-left: 12px;
+}
+/* Search, replace and go to line, in the app's colours instead of CodeMirror's light theme. */
+#editor .cm-panels {
+  background: var(--surface);
+  color: var(--ink);
+  font:
+    12px/1.4 "DM Sans",
+    -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+}
+#editor .cm-panels-top {
+  border-bottom: 1px solid var(--line);
+}
+#editor .cm-panels-bottom {
+  border-top: 1px solid var(--line);
+}
+#editor .cm-panel.cm-search,
+#editor .cm-panel.cm-goto-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 7px 34px 7px 12px;
+}
+#editor .cm-search br {
+  flex-basis: 100%;
+  content: "";
+}
+#editor .cm-search input,
+#editor .cm-search button,
+#editor .cm-search label,
+#editor .cm-goto-line input,
+#editor .cm-goto-line button {
+  margin: 0;
+}
+#editor .cm-textfield {
+  width: 220px;
+  height: 24px;
+  padding: 0 8px;
+  font:
+    12px "IBM Plex Mono",
+    "SFMono-Regular",
+    Menlo,
+    monospace;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+#editor .cm-goto-line .cm-textfield {
+  width: 120px;
+  margin-left: 6px;
+}
+#editor .cm-textfield:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+#editor .cm-button {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
+  color: var(--soft);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+#editor .cm-button:hover {
+  color: var(--ink);
+  background: var(--bg);
+}
+#editor .cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--soft);
+}
+#editor .cm-search input[type="checkbox"] {
+  accent-color: var(--green);
+}
+#editor .cm-search [name="close"],
+#editor .cm-dialog-close {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  width: 20px;
+  height: 20px;
+  font-size: 17px;
+  color: var(--muted);
+}
+#editor .cm-searchMatch {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: 2px;
+}
+#editor .cm-searchMatch-selected {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+#editor .cm-selectionMatch {
+  background: color-mix(in srgb, var(--green) 18%, transparent);
+}
+/* Fold markers appear while the pointer is over the gutter, and stay on folded lines. */
+#editor .cm-foldGutter .cm-gutterElement {
+  width: 14px;
+  text-align: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+#editor .cm-foldGutter .fold-open {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+#editor .cm-gutters:hover .cm-foldGutter .fold-open {
+  opacity: 1;
+}
+#editor .cm-foldPlaceholder {
+  margin: 0 3px;
+  padding: 0 5px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+#editor .cm-specialChar {
+  color: var(--red);
 }
 #conflict,
 #file-note {

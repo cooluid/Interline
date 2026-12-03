@@ -71,15 +71,20 @@ export class DocumentSession {
     return api.readDocument(project.root, path, basePath);
   }
 
+  /**
+   * Opens `path`. Resolves to whether it became the open file, which stays true even if
+   * another file was opened before this one finished loading.
+   */
   async select(path: string) {
-    if (path === this.path || this.saving || !(await this.canLeave())) return;
+    if (path === this.path) return true;
+    if (this.saving || !(await this.canLeave())) return false;
     const id = ++this.loadId;
     const root = this.workspace.root;
     this.loading = true;
     this.host.status();
     try {
       const data = await this.read(path);
-      if (id !== this.loadId || this.workspace.root !== root) return;
+      if (id !== this.loadId || this.workspace.root !== root) return false;
       this.path = path;
       this.file = data;
       this.conflicted = false;
@@ -87,6 +92,7 @@ export class DocumentSession {
         this.workspace.scope === "changes" && this.workspace.change(path);
       this.host.tree();
       await this.mount(!data.exists || reviewing ? "diff" : "edit");
+      return true;
     } finally {
       if (id === this.loadId) {
         this.loading = false;
