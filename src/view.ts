@@ -1,4 +1,4 @@
-import { changeLabels, TEXT_LIMIT_MB } from "./api";
+import { changeLabels, TEXT_LIMIT_MB, type Snapshot } from "./api";
 import { button, el } from "./dom";
 import type { DocumentSession } from "./document-session";
 import { operationLabels, type Operations } from "./operations";
@@ -25,7 +25,7 @@ function statusText(
   if (doc.saving) return "正在保存…";
   if (doc.conflicted) return "磁盘内容已变化";
   if (doc.dirty) return "尚未保存";
-  if (doc.file) return "已与磁盘同步";
+  if (doc.file) return doc.file.exists ? "已保存" : "文件已删除";
   if (workspace.project) return "正在监听文件改动";
   return "就绪";
 }
@@ -48,6 +48,66 @@ function label(id: string, text: string) {
   const target = button(id);
   target.title = text;
   target.setAttribute("aria-label", text);
+}
+
+/** Keep counts inside their corresponding controls. Tooltips retain the exact count. */
+function countLabel(count: number) {
+  if (!count) return "";
+  return count > 999 ? "999+" : String(count);
+}
+
+function renderBranchActions(
+  snapshot: Snapshot,
+  repository: boolean,
+  busy: boolean,
+) {
+  const { branch, upstream, publication, ahead, behind } = snapshot;
+  const onBranch = !!branch && branch !== DETACHED;
+  const publishing = repository && onBranch && !upstream;
+  const remote =
+    publication && "remote" in publication ? publication.remote : null;
+  const diverged = !!upstream && ahead > 0 && behind > 0;
+  const pull = button("pull"),
+    push = button("push");
+  pull.hidden = push.hidden = !repository;
+  el("publish-label").hidden = !publishing;
+  el("diverged").hidden = !diverged;
+  el("behind").textContent = countLabel(behind);
+  el("ahead").textContent = countLabel(ahead);
+
+  pull.disabled = busy || !onBranch || !upstream || diverged;
+  push.disabled =
+    busy || !onBranch || diverged || (upstream ? !ahead : !remote);
+
+  if (!onBranch) {
+    label("pull", "拉取：先检出或创建分支");
+    label("push", "推送：先检出或创建分支");
+  } else if (diverged) {
+    const hint = `与 ${upstream} 已分叉（本地领先 ${ahead}，落后 ${behind}），请先在终端合并或变基`;
+    label("pull", "拉取：" + hint);
+    label("push", "推送：" + hint);
+  } else if (!upstream) {
+    label("pull", "拉取：先为当前分支设置上游");
+    label(
+      "push",
+      publication && "blocked" in publication
+        ? "发布分支：" + publication.blocked
+        : remote
+          ? `发布分支 ${branch} 到 ${remote}`
+          : "发布分支",
+    );
+  } else {
+    label(
+      "pull",
+      behind
+        ? `从 ${upstream} 拉取（上次获取时有 ${behind} 个新提交）`
+        : `从 ${upstream} 拉取`,
+    );
+    label(
+      "push",
+      ahead ? `推送 ${ahead} 个提交到 ${upstream}` : "推送：没有需要推送的提交",
+    );
+  }
 }
 
 /** Writes workspace, document and operation state into the page. */
@@ -146,32 +206,16 @@ export class View {
           ? `提交 ${chosen} 个文件`
           : "提交";
 
-    const { ahead, behind, upstream } = snapshot;
-    el("branch").textContent =
+    const branch = el("branch");
+    branch.textContent =
       snapshot.branch === DETACHED
         ? "未在分支上"
         : snapshot.branch || (project ? "本地文件夹" : "本地工作区");
-    el("sync").hidden = !repository || (!ahead && !behind);
-    el("ahead").textContent = ahead ? "↑" + ahead : "";
-    el("ahead").title = `${ahead} 个提交尚未推送`;
-    el("behind").textContent = behind ? "↓" + behind : "";
-    el("behind").title = `远程有 ${behind} 个新提交（截至上次拉取）`;
-    button("pull").hidden = !repository;
-    button("push").hidden = !repository;
-    button("pull").disabled = busy || !upstream;
-    button("push").disabled = busy || (!!upstream && !ahead);
-    label(
-      "pull",
-      upstream ? `从 ${upstream} 拉取` : "当前分支还没有对应的远程分支",
-    );
-    label(
-      "push",
-      !upstream
-        ? "发布分支到远程仓库"
-        : ahead
-          ? `推送 ${ahead} 个提交到 ${upstream}`
-          : "没有需要推送的提交",
-    );
+    branch.title =
+      snapshot.branch === DETACHED
+        ? "先检出或创建分支，再拉取或推送"
+        : branch.textContent;
+    renderBranchActions(snapshot, repository, busy);
     const cancel = button("cancel-operation");
     cancel.hidden =
       !operations.running ||

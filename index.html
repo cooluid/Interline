@@ -99,17 +99,24 @@
           </form>
           <div class="sidebar-foot">
             <i data-icon="branch"></i><span id="branch">本地工作区</span>
-            <span id="sync" class="sync" hidden
-              ><span id="ahead"></span><span id="behind"></span
-            ></span>
+            <span
+              id="diverged"
+              class="branch-warning"
+              title="请先在终端合并或变基"
+              hidden
+              >已分叉</span
+            >
             <button id="cancel-operation" class="foot-cancel" hidden>
               取消
             </button>
             <button id="pull" class="foot-button" aria-label="拉取" hidden>
-              <i data-icon="pull"></i>
+              <i data-icon="pull"></i
+              ><span id="behind" class="commit-count" aria-hidden="true"></span>
             </button>
             <button id="push" class="foot-button" aria-label="推送" hidden>
-              <i data-icon="push"></i>
+              <i data-icon="push"></i
+              ><span id="ahead" class="commit-count" aria-hidden="true"></span
+              ><span id="publish-label" hidden>发布分支</span>
             </button>
           </div>
         </aside>

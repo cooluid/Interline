@@ -27,7 +27,7 @@ test("保存写入当前文本，并回到已同步状态", async ({ page }) => 
   await editFirstLine(page);
   await expect(page.locator("#save")).toBeEnabled();
   await page.keyboard.press((await modifier(page)) + "+s");
-  await expect(page.locator("#status")).toHaveText("已与磁盘同步");
+  await expect(page.locator("#status")).toHaveText("已保存");
   await expect(page.locator("#save")).toBeDisabled();
   const saved = await page.evaluate(() => window.fixture.disk("example.txt"));
   expect(saved).toMatch(/^Line 1 edited\nLine 2\n/);
@@ -41,7 +41,7 @@ test("没有编辑时，磁盘改动直接载入", async ({ page }) => {
   });
   await expect(page.locator(".cm-line").first()).toHaveText("Line 1 from disk");
   await expect(page.locator("#conflict")).toBeHidden();
-  await expect(page.locator("#status")).toHaveText("已与磁盘同步");
+  await expect(page.locator("#status")).toHaveText("已保存");
 });
 
 test("有草稿时磁盘被改：保留草稿、提示冲突，确认后才重新载入", async ({
@@ -72,7 +72,7 @@ test("有草稿时磁盘被改：保留草稿、提示冲突，确认后才重�
   await page.getByRole("button", { name: "重新载入" }).click();
   await expect(conflict).toBeHidden();
   await expect(page.locator(".cm-line").first()).toHaveText("Changed on disk");
-  await expect(page.locator("#status")).toHaveText("已与磁盘同步");
+  await expect(page.locator("#status")).toHaveText("已保存");
 });
 
 test("磁盘在刷新前已变化时，保存被拒绝并显示原因", async ({ page }) => {

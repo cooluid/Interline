@@ -7,6 +7,12 @@ test("找不到 Git 时显示提示，并按普通文件夹打开", async ({ pag
   await expect(page.locator("#branch")).toHaveText("本地文件夹");
   await expect(page.locator("#changes")).toBeDisabled();
   await expect(page.locator("#files")).toHaveClass(/active/);
-  for (const id of ["#commit-panel", "#push", "#pull", "#sync"])
+  for (const id of [
+    "#commit-panel",
+    "#push",
+    "#pull",
+    "#diverged",
+    "#publish-label",
+  ])
     await expect(page.locator(id)).toBeHidden();
 });

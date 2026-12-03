@@ -1,5 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
+import type { Snapshot } from "../src/api";
 
 const root = "/interline-test";
 const options = new URLSearchParams(location.search);
@@ -28,8 +29,10 @@ const changes: Record<string, { status: string; oldPath: string | null }> = {
   "short.txt": { status: "A", oldPath: null },
   "large.txt": { status: "M", oldPath: null },
 };
-const branch = {
-  upstream: "origin/main" as string | null,
+const branch: Omit<Snapshot, "changes"> = {
+  branch: "main",
+  upstream: "origin/main",
+  publication: null,
   ahead: 0,
   behind: 0,
 };
@@ -67,8 +70,15 @@ window.fixture = fixture;
 
 function snapshot() {
   return gitMissing
-    ? { branch: null, upstream: null, ahead: 0, behind: 0, changes: {} }
-    : { branch: "main", ...branch, changes: structuredClone(changes) };
+    ? {
+        branch: null,
+        upstream: null,
+        ahead: 0,
+        behind: 0,
+        publication: null,
+        changes: {},
+      }
+    : { ...branch, changes: structuredClone(changes) };
 }
 
 async function operation(command: string, effect: () => void) {
@@ -142,7 +152,17 @@ mockIPC(
           branch.ahead++;
         });
       case "push_branch":
-        return operation(command, () => void (branch.ahead = 0));
+        return operation(command, () => {
+          if (
+            !branch.upstream &&
+            branch.publication &&
+            "remote" in branch.publication
+          ) {
+            branch.upstream = branch.publication.remote + "/" + branch.branch;
+            branch.publication = null;
+          }
+          branch.ahead = 0;
+        });
       case "pull_branch":
         return operation(command, () => void (branch.behind = 0));
       case "discard_change":

@@ -16,6 +16,7 @@ export interface Snapshot {
   branch: string | null;
   /** The tracked remote branch, such as `origin/main`. */
   upstream: string | null;
+  publication: { remote: string } | { blocked: string } | null;
   /** Commits not pushed and not pulled yet, as of the last fetch. */
   ahead: number;
   behind: number;
@@ -43,6 +44,7 @@ export const changeLabels: Record<ChangeStatus, string> = {
 export const emptySnapshot = (): Snapshot => ({
   branch: null,
   upstream: null,
+  publication: null,
   ahead: 0,
   behind: 0,
   changes: {},

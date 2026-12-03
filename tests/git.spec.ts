@@ -39,7 +39,7 @@ test("只提交勾选的文件，提交后清空信息并显示待推送数", as
   await expect(page.locator('[data-path="short.txt"]')).toHaveCount(0);
   await expect(page.locator('[data-path="large.txt"]')).toBeVisible();
   await expect(page.locator("#selected-count")).toHaveText("已选 0 / 1");
-  await expect(page.locator("#ahead")).toHaveText("↑1");
+  await expect(page.locator("#ahead")).toHaveText("1");
   await expect(page.locator("#push")).toBeEnabled();
 });
 
@@ -80,40 +80,98 @@ test("取消保存草稿的询问时不提交", async ({ page }) => {
   await expect(page.locator("#commit-message")).toHaveValue("Edit large");
 });
 
-test("推送和拉取按钮跟随领先、落后的提交数", async ({ page }) => {
-  const push = page.locator("#push");
-  const pull = page.locator("#pull");
+test("每个按钮只显示自己的提交数，零值隐藏", async ({ page }) => {
+  const push = page.locator("#push"),
+    pull = page.locator("#pull");
+  const ahead = push.locator("#ahead"),
+    behind = pull.locator("#behind");
   await expect(push).toBeDisabled();
-  await expect(push).toHaveAttribute("title", "没有需要推送的提交");
   await expect(pull).toBeEnabled();
-  await expect(page.locator("#sync")).toBeHidden();
+  await expect(ahead).toBeHidden();
+  await expect(behind).toBeHidden();
 
+  await page.evaluate(async () => {
+    window.fixture.setBranch({ behind: 3 });
+    await window.fixture.changed();
+  });
+  await expect(behind).toHaveText("3");
+  await expect(pull).toHaveAccessibleName(/origin\/main.*3 个/);
+  await pull.click();
+  await expect(behind).toBeHidden();
+  await page.evaluate(async () => {
+    window.fixture.setBranch({ ahead: 2 });
+    await window.fixture.changed();
+  });
+  await expect(ahead).toHaveText("2");
+  await expect(push).toHaveAccessibleName("推送 2 个提交到 origin/main");
+  await push.click();
+  await expect(ahead).toBeHidden();
+  expect(await fixture(page).calls()).toEqual(["pull_branch", "push_branch"]);
+});
+
+test("已分叉时保留两个计数，并解释为什么不能快进", async ({ page }) => {
   await page.evaluate(async () => {
     window.fixture.setBranch({ ahead: 2, behind: 3 });
     await window.fixture.changed();
   });
-  await expect(page.locator("#ahead")).toHaveText("↑2");
-  await expect(page.locator("#behind")).toHaveText("↓3");
-  await expect(push).toHaveAttribute("title", "推送 2 个提交到 origin/main");
-
-  await pull.click();
-  await expect(page.locator("#behind")).toHaveText("");
-  await push.click();
-  await expect(page.locator("#sync")).toBeHidden();
-  expect(await fixture(page).calls()).toEqual(["pull_branch", "push_branch"]);
+  await expect(page.locator("#diverged")).toBeVisible();
+  await expect(page.locator("#pull #behind")).toHaveText("3");
+  await expect(page.locator("#push #ahead")).toHaveText("2");
+  for (const action of ["#push", "#pull"]) {
+    await expect(page.locator(action)).toBeDisabled();
+    await expect(page.locator(action)).toHaveAccessibleName(
+      /已分叉.*合并或变基/,
+    );
+  }
+  await page.evaluate(async () => {
+    window.fixture.setBranch({ behind: 0 });
+    await window.fixture.changed();
+  });
+  await expect(page.locator("#diverged")).toBeHidden();
+  await expect(page.locator("#push")).toBeEnabled();
 });
 
-test("没有上游时可以发布分支，但不能拉取", async ({ page }) => {
+test("有发布目标的新分支明确显示发布操作，发布后回到普通推送", async ({
+  page,
+}) => {
   await page.evaluate(async () => {
-    window.fixture.setBranch({ upstream: null });
+    window.fixture.setBranch({
+      upstream: null,
+      publication: { remote: "origin" },
+    });
     await window.fixture.changed();
   });
   await expect(page.locator("#pull")).toBeDisabled();
-  await expect(page.locator("#push")).toBeEnabled();
-  await expect(page.locator("#push")).toHaveAttribute(
-    "title",
-    "发布分支到远程仓库",
-  );
+  await expect(page.locator("#publish-label")).toBeVisible();
+  const push = page.getByRole("button", { name: "发布分支 main 到 origin" });
+  await push.click();
+  await expect(page.locator("#publish-label")).toBeHidden();
+  await expect(page.locator("#push")).toBeDisabled();
+  await expect(page.locator("#pull")).toBeEnabled();
+  expect(await fixture(page).calls()).toEqual(["push_branch"]);
+});
+
+test("分离 HEAD 与没有发布目标分别给出正确提示", async ({ page }) => {
+  await page.evaluate(async () => {
+    window.fixture.setBranch({ branch: "HEAD (no branch)", upstream: null });
+    await window.fixture.changed();
+  });
+  await expect(page.locator("#branch")).toHaveText("未在分支上");
+  await expect(page.locator("#publish-label")).toBeHidden();
+  for (const action of ["#pull", "#push"]) {
+    await expect(page.locator(action)).toBeDisabled();
+    await expect(page.locator(action)).toHaveAccessibleName(/先检出或创建分支/);
+  }
+  await page.evaluate(async () => {
+    window.fixture.setBranch({
+      branch: "topic",
+      publication: { blocked: "还没有远程仓库" },
+    });
+    await window.fixture.changed();
+  });
+  await expect(page.locator("#publish-label")).toBeVisible();
+  await expect(page.locator("#push")).toBeDisabled();
+  await expect(page.locator("#push")).toHaveAccessibleName(/还没有远程仓库/);
 });
 
 test("推送失败时显示原因", async ({ page }) => {
@@ -129,7 +187,7 @@ test("推送失败时显示原因", async ({ page }) => {
   await expect(page.locator("#error span")).toHaveText(
     "推送失败：远程有本地还没有的提交，请先拉取。",
   );
-  await expect(page.locator("#ahead")).toHaveText("↑1");
+  await expect(page.locator("#ahead")).toHaveText("1");
 });
 
 test("推送进行中锁定其他操作，并可以取消", async ({ page }) => {
@@ -148,10 +206,10 @@ test("推送进行中锁定其他操作，并可以取消", async ({ page }) => 
   ).toBeDisabled();
 
   await page.getByRole("button", { name: "取消" }).click();
-  await expect(page.locator("#status")).toHaveText("已与磁盘同步");
+  await expect(page.locator("#status")).toHaveText("已保存");
   await expect(page.locator("#cancel-operation")).toBeHidden();
   await expect(page.locator("#error")).toBeHidden();
-  await expect(page.locator("#ahead")).toHaveText("↑1");
+  await expect(page.locator("#ahead")).toHaveText("1");
   await expect(page.locator("#commit")).toBeEnabled();
 });
 
@@ -189,7 +247,7 @@ test("放弃改动同时丢掉该文件未保存的草稿", async ({ page }) => 
   await expect(page.locator("#status")).toHaveText("尚未保存");
   await page.locator("#discard").click();
   await expect(page.locator(".cm-line").first()).toHaveText("Line 1");
-  await expect(page.locator("#status")).toHaveText("已与磁盘同步");
+  await expect(page.locator("#status")).toHaveText("已保存");
   await expect(page.locator("#conflict")).toBeHidden();
 });
 

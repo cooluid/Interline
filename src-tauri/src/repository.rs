@@ -330,16 +330,9 @@ pub fn push(repo: &Repo) -> Result<(), String> {
     if let Some((remote, merge)) = repo.upstream(&branch)? {
         return repo.network("推送", &["push", &remote, &format!("HEAD:{merge}")]);
     }
-    let remotes = String::from_utf8_lossy(&repo.check("推送", &["remote"], None, &[])?)
-        .lines()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let remote = match remotes.as_slice() {
-        [] => return Err("推送失败：还没有远程仓库，请先在终端用 git remote add 添加".into()),
-        [only] => only.clone(),
-        _ if remotes.iter().any(|r| r == "origin") => "origin".to_owned(),
-        _ => return Err("推送失败：有多个远程仓库，请先在终端为当前分支设置上游".into()),
-    };
+    let names = repo.check("推送", &["remote"], None, &[])?;
+    let remote =
+        workspace::publish_remote(&names).map_err(|reason| format!("推送失败：{reason}"))?;
     let target = format!("HEAD:refs/heads/{branch}");
     repo.network("推送", &["push", "-u", &remote, &target])
 }
@@ -661,6 +654,10 @@ mod tests {
         let (_f, mine, _other) = remote_pair();
         git(&mine, &["switch", "-q", "-c", "topic"]);
         change_and_commit(&mine, "t.txt", "t\n");
+        assert_eq!(
+            workspace::snapshot(&mine, true).unwrap().publication,
+            Some(workspace::Publication::Remote("origin".into()))
+        );
         with_repo(&mine, push).unwrap();
         assert_eq!(
             git(&mine, &["rev-parse", "--abbrev-ref", "@{u}"]),
@@ -668,6 +665,7 @@ mod tests {
         );
         let snapshot = workspace::snapshot(&mine, true).unwrap();
         assert_eq!(snapshot.upstream.as_deref(), Some("origin/topic"));
+        assert_eq!(snapshot.publication, None);
         assert_eq!(snapshot.ahead, 0);
     }
 

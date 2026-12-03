@@ -31,11 +31,31 @@ pub struct Change {
     pub old_path: Option<String>,
 }
 
+/// Available destination (or reason it is unavailable) for a branch without an upstream.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Publication {
+    Remote(String),
+    Blocked(String),
+}
+
+pub fn publish_remote(raw: &[u8]) -> Result<String, &'static str> {
+    let names = String::from_utf8_lossy(raw);
+    let remotes: Vec<_> = names.lines().collect();
+    match remotes.as_slice() {
+        [] => Err("还没有远程仓库，请先在终端用 git remote add 添加"),
+        [only] => Ok((*only).to_owned()),
+        _ if remotes.contains(&"origin") => Ok("origin".into()),
+        _ => Err("有多个远程仓库，请先在终端为当前分支设置上游"),
+    }
+}
+
 #[derive(Serialize, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub branch: Option<String>,
     /// The tracked remote branch, such as `origin/main`.
     pub upstream: Option<String>,
+    pub publication: Option<Publication>,
     /// Commits not yet pushed and not yet pulled, as of the last fetch.
     pub ahead: u32,
     pub behind: u32,
@@ -47,10 +67,13 @@ fn parse_branch(header: &str, into: &mut Snapshot) {
         Some((names, rest)) => (names, rest.trim_end_matches(']')),
         None => (header, ""),
     };
-    let names = names
+    let initial = names
         .strip_prefix("No commits yet on ")
-        .or_else(|| names.strip_prefix("Initial commit on "))
-        .unwrap_or(names);
+        .or_else(|| names.strip_prefix("Initial commit on "));
+    if initial.is_some() {
+        into.publication = Some(Publication::Blocked("先创建首次提交，再发布分支".into()));
+    }
+    let names = initial.unwrap_or(names);
     let (branch, upstream) = match names.split_once("...") {
         Some((branch, upstream)) => (branch, Some(upstream)),
         None => (names, None),
@@ -304,7 +327,21 @@ pub fn snapshot(root: &Path, is_git: bool) -> Result<Snapshot, String> {
         "-uall",
         "--ignore-submodules=dirty",
     ]);
-    Ok(parse_status(&checked_git(root, &args)?))
+    let mut snapshot = parse_status(&checked_git(root, &args)?);
+    if snapshot.upstream.is_none()
+        && snapshot.publication.is_none()
+        && snapshot
+            .branch
+            .as_deref()
+            .is_some_and(|name| name != "HEAD (no branch)")
+    {
+        let names = checked_git(root, &["remote"])?;
+        snapshot.publication = Some(match publish_remote(&names) {
+            Ok(remote) => Publication::Remote(remote),
+            Err(reason) => Publication::Blocked(reason.into()),
+        });
+    }
+    Ok(snapshot)
 }
 
 pub fn files(root: &Path, is_git: bool) -> Result<Vec<String>, String> {
@@ -490,6 +527,17 @@ mod tests {
             .iter()
             .map(|(path, c)| (path.as_str(), c.status, c.old_path.as_deref()))
             .collect()
+    }
+
+    #[test]
+    fn publish_destination_matches_the_network_operation() {
+        assert_eq!(publish_remote(b"team\n"), Ok("team".into()));
+        assert_eq!(publish_remote(b"fork\norigin\n"), Ok("origin".into()));
+        assert!(publish_remote(b"fork\nteam\n").is_err());
+        assert!(matches!(
+            parse_status(b"## No commits yet on main\0").publication,
+            Some(Publication::Blocked(_))
+        ));
     }
 
     #[test]
