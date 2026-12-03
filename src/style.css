@@ -601,6 +601,7 @@ footer {
   outline: none;
 }
 .cm-editor .cm-scroller {
+  scrollbar-gutter: stable;
   font-family: "IBM Plex Mono", "SFMono-Regular", Menlo, monospace;
   line-height: 1.75;
 }
@@ -624,7 +625,9 @@ footer {
   padding-inline-end: var(--change-marker-width);
 }
 .cm-editor .cm-lineNumbers .cm-gutterElement {
-  min-width: 38px;
+  /* Leave room for six digits, including subpixel font rounding. */
+  box-sizing: content-box;
+  min-width: calc(6ch + 1px);
   padding-right: 8px;
   font-size: 11px;
 }

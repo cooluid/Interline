@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("切换视图时正文对齐，并保留选区、阅读位置和撤销历史", async ({ page }) => {
+test.beforeEach(async ({ page }) => {
   await page.route("**/index.html", async (route) => {
     const html = await route.fetch();
     await route.fulfill({
@@ -13,6 +13,9 @@ test("切换视图时正文对齐，并保留选区、阅读位置和撤销历�
   });
   await page.goto("/index.html");
   await expect(page.locator("#branch")).toHaveText("main");
+});
+
+test("切换视图时正文对齐，并保留选区、阅读位置和撤销历史", async ({ page }) => {
   await page.getByRole("button", { name: "全部文件", exact: true }).click();
   await page.getByRole("treeitem", { name: "example.txt" }).click();
 
@@ -78,4 +81,44 @@ test("切换视图时正文对齐，并保留选区、阅读位置和撤销历�
   );
   await expect(lines.filter({ hasText: /^Line 80 mark$/ })).toBeVisible();
   await expect(page.locator("#save")).toBeEnabled();
+});
+
+test("短文件和四位数行号文件的正文左右边界一致", async ({ page }) => {
+  const scroller = page.locator(".cm-scroller");
+  const bounds = () =>
+    scroller.evaluate((el) => ({
+      left: el.querySelector(".cm-content")!.getBoundingClientRect().left,
+      width: el.clientWidth,
+    }));
+  async function openChanged(name: string) {
+    await page.locator('[data-path="' + name + '"]').click();
+    await expect(page.locator("#filename")).toHaveText(name);
+    await expect(page.locator("#diff-mode")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  }
+
+  await openChanged("short.txt");
+  const short = await bounds();
+  await openChanged("large.txt");
+  expect(await bounds()).toEqual(short);
+  await page.locator("#edit-mode").click();
+  for (const line of [985, 1010]) {
+    await scroller.evaluate(async (el, target) => {
+      await new Promise(requestAnimationFrame);
+      const height = el
+        .querySelector(".cm-line")!
+        .getBoundingClientRect().height;
+      el.scrollTop = (target - 2) * height;
+    }, line);
+    await expect(
+      page.locator(".cm-lineNumbers").getByText(String(line), { exact: true }),
+    ).toBeInViewport();
+    expect(await bounds()).toEqual(short);
+  }
+  await page.locator("#diff-mode").click();
+  expect(await bounds()).toEqual(short);
+  await openChanged("short.txt");
+  expect(await bounds()).toEqual(short);
 });
