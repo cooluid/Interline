@@ -36,6 +36,14 @@ export interface FileData {
 /** Matches `MAX_TEXT_BYTES` in `src-tauri/src/workspace.rs`. */
 export const TEXT_LIMIT_MB = 10;
 
+export interface FileListing {
+  paths: string[];
+  /** Set when a plain folder holds more files than were listed. */
+  truncated: boolean;
+}
+/** Matches `MAX_LISTED_FILES` in `src-tauri/src/workspace.rs`. */
+export const FILE_LIST_LIMIT = 50_000;
+
 export const changeLabels: Record<ChangeStatus, string> = {
   A: "新增",
   M: "修改",
@@ -69,7 +77,7 @@ export const api = {
     invoke<string>("generate_commit_message", { root, paths, settings }),
   openProject: (path: string) => invoke<Project>("open_project", { path }),
   readChanges: (root: string) => invoke<Snapshot>("read_changes", { root }),
-  listFiles: (root: string) => invoke<string[]>("list_files", { root }),
+  listFiles: (root: string) => invoke<FileListing>("list_files", { root }),
   readDocument: (root: string, path: string, basePath: string | null) =>
     invoke<FileData>("read_document", { root, path, basePath }),
   saveDocument: (root: string, path: string, before: string, after: string) =>

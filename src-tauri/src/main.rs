@@ -128,7 +128,10 @@ async fn read_changes(
 }
 
 #[tauri::command]
-async fn list_files(root: String, state: State<'_, Session>) -> Result<Vec<String>, String> {
+async fn list_files(
+    root: String,
+    state: State<'_, Session>,
+) -> Result<workspace::FileListing, String> {
     let (path, git) = state.current(&root)?;
     blocking(move || workspace::files(&path, git)).await
 }

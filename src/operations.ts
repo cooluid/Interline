@@ -40,9 +40,9 @@ export class Operations {
     return !!this.running || this.doc.saving;
   }
 
-  /** Whether the running operation can be stopped midway. */
+  /** Whether the running operation can be stopped midway; discarding is quick and is not. */
   get cancellable() {
-    return this.running === "push" || this.running === "pull";
+    return !!this.running && this.running !== "discard";
   }
 
   /** Why the window cannot close right now, if it cannot. */

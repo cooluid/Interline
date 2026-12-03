@@ -364,7 +364,19 @@ pub fn snapshot(root: &Path, is_git: bool) -> Result<Snapshot, String> {
     Ok(snapshot)
 }
 
-pub fn files(root: &Path, is_git: bool) -> Result<Vec<String>, String> {
+/// At most this many files are listed for a folder that is not a Git repository, so that
+/// opening a home folder or a whole disk stays quick. Keep in sync with `FILE_LIST_LIMIT` in
+/// `src/api.ts`.
+pub const MAX_LISTED_FILES: usize = 50_000;
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct FileListing {
+    pub paths: Vec<String>,
+    /// Set when the folder holds more files than were listed.
+    pub truncated: bool,
+}
+
+pub fn files(root: &Path, is_git: bool) -> Result<FileListing, String> {
     if is_git {
         let out = checked_git(
             root,
@@ -377,31 +389,61 @@ pub fn files(root: &Path, is_git: bool) -> Result<Vec<String>, String> {
             ],
         )?;
         // Nested repositories are listed as folders, with a trailing slash.
-        return Ok(out
+        let paths = out
             .split(|&b| b == 0)
             .filter(|r| !r.is_empty())
             .map(|r| {
                 let path = String::from_utf8_lossy(r);
                 path.strip_suffix('/').unwrap_or(&path).to_owned()
             })
-            .collect());
+            .collect();
+        return Ok(FileListing {
+            paths,
+            truncated: false,
+        });
     }
-    let mut paths = Vec::new();
-    for item in ignore::WalkBuilder::new(root)
+    Ok(walk_files(root, MAX_LISTED_FILES))
+}
+
+/// Lists a plain folder the way Git lists untracked files: hidden files count, `.gitignore`
+/// rules apply, `.ignore` files do not, and version-control metadata is left out.
+fn walk_files(root: &Path, limit: usize) -> FileListing {
+    const METADATA: [&str; 3] = [".git", ".hg", ".svn"];
+    let mut walker = ignore::WalkBuilder::new(root);
+    walker
+        .hidden(false)
+        .ignore(false)
         .require_git(false)
-        .build()
-        .filter_map(Result::ok)
-    {
-        if item.file_type().is_some_and(|t| t.is_file()) {
-            if let Ok(path) = item.path().strip_prefix(root) {
-                paths.push(
-                    path.to_string_lossy()
-                        .replace(std::path::MAIN_SEPARATOR, "/"),
-                );
-            }
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || !entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| METADATA.contains(&name))
+        });
+    let mut paths = Vec::new();
+    for item in walker.build().filter_map(Result::ok) {
+        if !item.file_type().is_some_and(|t| t.is_file()) {
+            continue;
+        }
+        if paths.len() == limit {
+            return FileListing {
+                paths,
+                truncated: true,
+            };
+        }
+        if let Ok(path) = item.path().strip_prefix(root) {
+            paths.push(
+                path.to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+            );
         }
     }
-    Ok(paths)
+    FileListing {
+        paths,
+        truncated: false,
+    }
 }
 
 /// A project-relative path made only of normal components, outside `.git`.
@@ -644,11 +686,59 @@ mod tests {
         run(&root.join("inner"), &["init", "-q"]);
         fs::write(root.join("inner/x.txt"), "x\n").unwrap();
         run(&root.join("inner"), &["add", "x.txt"]);
-        let mut listed = files(&root, true).unwrap();
+        let mut listed = files(&root, true).unwrap().paths;
         listed.sort();
         assert_eq!(listed, ["a.txt", "inner"]);
         let doc = document(&root, "inner", Some("inner")).unwrap();
         assert!(doc.directory && doc.exists && doc.text.is_none() && doc.base.is_none());
+    }
+
+    #[test]
+    fn lists_hidden_files_in_plain_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        for (name, text) in [
+            (".env", "SECRET=1\n"),
+            (".gitignore", "build/\n*.log\n"),
+            (".ignore", "notes.txt\n"),
+            (".github/workflows/ci.yml", "on: push\n"),
+            ("notes.txt", "kept: .ignore files do not count\n"),
+            ("debug.log", "ignored\n"),
+            ("build/out.js", "ignored\n"),
+            (".git/config", "metadata\n"),
+            (".svn/entries", "metadata\n"),
+            ("src/main.rs", "fn main() {}\n"),
+        ] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let listing = files(&root, false).unwrap();
+        assert_eq!(
+            listing.paths,
+            [
+                ".env",
+                ".github/workflows/ci.yml",
+                ".gitignore",
+                ".ignore",
+                "notes.txt",
+                "src/main.rs"
+            ]
+        );
+        assert!(!listing.truncated);
+    }
+
+    #[test]
+    fn stops_listing_large_plain_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        for index in 0..5 {
+            fs::write(root.join(format!("{index}.txt")), "x").unwrap();
+        }
+        let listing = walk_files(&root, 3);
+        assert_eq!(listing.paths, ["0.txt", "1.txt", "2.txt"]);
+        assert!(listing.truncated);
+        assert!(!walk_files(&root, 5).truncated);
     }
 
     #[test]

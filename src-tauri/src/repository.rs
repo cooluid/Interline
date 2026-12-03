@@ -7,12 +7,18 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 pub const CANCELLED: &str = "操作已取消";
 /// Long enough for slow hooks and networks; the user can cancel sooner.
 const TIME_LIMIT: Duration = Duration::from_secs(600);
+/// How long to keep reading output once the command has exited. A program it left running,
+/// such as one started by a hook, can hold the pipes open indefinitely.
+const OUTPUT_GRACE: Duration = Duration::from_secs(2);
+/// The cancel flag of steps that must finish once they start.
+static NEVER: AtomicBool = AtomicBool::new(false);
 
 /// A repository root together with the flag that cancels whatever it is running.
 pub struct Repo<'a> {
@@ -25,6 +31,14 @@ type Env<'a> = &'a [(&'a str, &'a OsStr)];
 impl<'a> Repo<'a> {
     pub fn new(root: &'a Path, cancel: &'a AtomicBool) -> Self {
         Self { root, cancel }
+    }
+
+    /// The same repository with nothing able to cancel it, for steps that must finish.
+    fn steady(&self) -> Repo<'a> {
+        Repo {
+            root: self.root,
+            cancel: &NEVER,
+        }
     }
 
     fn run(&self, args: &[&str], input: Option<Vec<u8>>, env: Env) -> Result<Output, String> {
@@ -118,14 +132,20 @@ pub fn run_cancellable(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // A process group of its own lets `terminate` stop the hooks, ssh and helpers Git starts.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command.spawn().map_err(io_error("无法运行 Git"))?;
     if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
         thread::spawn(move || {
             let _ = stdin.write_all(&bytes);
         });
     }
-    let stdout = collect(child.stdout.take());
-    let stderr = collect(child.stderr.take());
+    let stdout = Pipe::read(child.stdout.take());
+    let stderr = Pipe::read(child.stderr.take());
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().map_err(io_error("无法运行 Git"))? {
@@ -141,39 +161,93 @@ pub fn run_cancellable(
         }
         thread::sleep(Duration::from_millis(40));
     };
+    let until = Instant::now() + OUTPUT_GRACE;
     Ok(Output {
         status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
+        stdout: stdout.finish(until),
+        stderr: stderr.finish(until),
     })
 }
 
-fn collect(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut bytes);
-        }
-        bytes
-    })
+/// Output read on a thread of its own, so that a pipe left open cannot hold up the caller.
+struct Pipe {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    closed: mpsc::Receiver<()>,
 }
 
+impl Pipe {
+    fn read(pipe: Option<impl Read + Send + 'static>) -> Self {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let (sender, closed) = mpsc::channel();
+        let shared = bytes.clone();
+        thread::spawn(move || {
+            if let Some(mut pipe) = pipe {
+                let mut chunk = [0; 8192];
+                loop {
+                    match pipe.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            if let Ok(mut bytes) = shared.lock() {
+                                bytes.extend_from_slice(&chunk[..n]);
+                            }
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
+                }
+            }
+            let _ = sender.send(());
+        });
+        Self { bytes, closed }
+    }
+
+    /// Everything read so far, after waiting until `until` at most for the pipe to close.
+    fn finish(self, until: Instant) -> Vec<u8> {
+        let _ = self
+            .closed
+            .recv_timeout(until.saturating_duration_since(Instant::now()));
+        self.bytes
+            .lock()
+            .map(|mut bytes| std::mem::take(&mut *bytes))
+            .unwrap_or_default()
+    }
+}
+
+/// Stops the command and everything it started. SIGTERM comes first so Git can remove its
+/// lock files (SIGKILL would leave index.lock behind); whatever still runs after three
+/// seconds is killed.
 fn terminate(child: &mut Child) {
     #[cfg(unix)]
     {
-        // SIGTERM lets Git remove its lock files; SIGKILL would leave index.lock behind.
-        if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-            unsafe {
-                libc::kill(pid, libc::SIGTERM);
-            }
-        }
+        let group = libc::pid_t::try_from(child.id()).ok();
+        // SAFETY: `kill` only sends a signal; a negative pid addresses the process group that
+        // `run_cancellable` created for this command.
+        let signal = |number| group.map(|pid| unsafe { libc::kill(-pid, number) });
+        signal(libc::SIGTERM);
         let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                return;
+        loop {
+            let exited = matches!(child.try_wait(), Ok(Some(_)));
+            if exited && signal(0) != Some(0) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                signal(libc::SIGKILL);
+                break;
             }
             thread::sleep(Duration::from_millis(40));
         }
+    }
+    #[cfg(windows)]
+    {
+        // Git for Windows runs the real git.exe from a launcher, so end the whole tree.
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -413,23 +487,40 @@ pub fn commit(repo: &Repo, selected: &[String], message: &str) -> Result<Option<
     {
         return Err("选中的文件与上次提交相同，没有可提交的内容".into());
     }
-    repo.check("提交", &["commit", "-q", "-m", message], None, env)?;
+    let head = || {
+        repo.steady()
+            .value(&["rev-parse", "-q", "--verify", "HEAD"])
+    };
+    let before = head()?;
+    let mut problems = Vec::new();
+    if let Err(error) = repo.check("提交", &["commit", "-q", "-m", message], None, env) {
+        // The post-commit hook runs once the commit exists, so stopping Git there still
+        // leaves a commit behind.
+        if head()? == before {
+            return Err(error);
+        }
+        problems.push(if error == CANCELLED {
+            "提交后运行的 post-commit hook 被取消了".to_owned()
+        } else {
+            error
+        });
+    }
     // The commit exists now, so report what follows as a warning, not as a failed commit.
-    Ok(sync_index(repo.root, &prepared.paths).err().map(|reason| {
-        format!(
-            "提交已完成，但{reason}。这些文件在暂存区里仍是提交前的内容，\
-             可以在终端对它们运行 git reset -q -- <文件>，让暂存区与新提交一致。"
-        )
-    }))
+    if let Err(reason) = sync_index(repo, &prepared.paths) {
+        problems.push(format!(
+            "{reason}。这些文件在暂存区里仍是提交前的内容，\
+             可以在终端对它们运行 git reset -q -- <文件>，让暂存区与新提交一致"
+        ));
+    }
+    Ok((!problems.is_empty()).then(|| format!("提交已完成，但{}。", problems.join("；"))))
 }
 
 /// Brings the user's index in line with the new commit for exactly these paths. It cannot be
 /// cancelled, and it waits briefly for another Git process (an editor, say) to release the
 /// index lock.
-fn sync_index(root: &Path, paths: &[String]) -> Result<(), String> {
+fn sync_index(repo: &Repo, paths: &[String]) -> Result<(), String> {
     const ATTEMPTS: u32 = 5;
-    let cancel = AtomicBool::new(false);
-    let repo = Repo::new(root, &cancel);
+    let repo = repo.steady();
     let reset = [&["--literal-pathspecs", "reset", "-q"][..], &FROM_STDIN].concat();
     let mut attempt = 0;
     loop {
@@ -630,7 +721,6 @@ pub fn move_to_trash(path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::fs;
-    use std::sync::Arc;
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = workspace::command(dir)
@@ -1126,6 +1216,119 @@ mod tests {
         let result = run_cancellable(sleeper(), None, &cancel, TIME_LIMIT);
         assert_eq!(result.unwrap_err(), CANCELLED);
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// Whether a process with this id still runs; reaping an orphan can take a moment.
+    #[cfg(unix)]
+    fn still_running(pid: libc::pid_t) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        // SAFETY: signal 0 only checks that the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            if Instant::now() > deadline {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        false
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_stops_what_the_command_started() {
+        let (_dir, scratch) = temp();
+        let pid_file = scratch.join("pid");
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            &format!("sleep 30 & echo $! > '{}'; wait", pid_file.display()),
+        ]);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let result = run_cancellable(command, None, &cancel, TIME_LIMIT);
+        assert_eq!(result.unwrap_err(), CANCELLED);
+        let pid: libc::pid_t = fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(!still_running(pid), "the child's own child kept running");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_wait_for_programs_left_holding_the_output() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "(sleep 30 &); echo finished"]);
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let out = run_cancellable(command, None, &cancel, TIME_LIMIT).unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "finished");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(unix)]
+    fn hook(root: &Path, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = root.join(".git/hooks").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Installs a hook that never finishes on its own, commits `a.txt`, and cancels once
+    /// the hook has started.
+    #[cfg(unix)]
+    fn commit_cancelled_in(root: &Path, hook_name: &str) -> Result<Option<String>, String> {
+        let started = root.join(".git/hook-started");
+        hook(root, hook_name, "touch .git/hook-started\nsleep 30");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !started.exists() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            flag.store(true, Ordering::Relaxed);
+        });
+        commit(&Repo::new(root, &cancel), &paths(&["a.txt"]), "Slow hook")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancels_a_commit_while_its_hook_runs() {
+        let f = repository(&[("a.txt", "a\n")]);
+        write(&f.root, "a.txt", "a2\n");
+        let started = Instant::now();
+        let error = commit_cancelled_in(&f.root, "pre-commit").unwrap_err();
+        assert_eq!(error, CANCELLED);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(git(&f.root, &["log", "-1", "--format=%s"]), "initial");
+        assert_eq!(status(&f.root), "M a.txt");
+        let leftovers = fs::read_dir(f.root.join(".git"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("interline-"))
+            .count();
+        assert_eq!(leftovers, 0, "the scratch index was left behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_a_commit_cancelled_in_its_post_commit_hook() {
+        let f = repository(&[("a.txt", "a\n")]);
+        write(&f.root, "a.txt", "a2\n");
+        let warning = commit_cancelled_in(&f.root, "post-commit")
+            .unwrap()
+            .expect("a warning about the hook");
+        assert!(warning.starts_with("提交已完成"), "{warning}");
+        assert!(warning.contains("post-commit"), "{warning}");
+        assert_eq!(git(&f.root, &["log", "-1", "--format=%s"]), "Slow hook");
+        assert_eq!(status(&f.root), "");
     }
 
     #[cfg(unix)]

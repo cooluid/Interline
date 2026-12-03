@@ -1,4 +1,9 @@
-import { changeLabels, TEXT_LIMIT_MB, type Snapshot } from "./api";
+import {
+  changeLabels,
+  FILE_LIST_LIMIT,
+  TEXT_LIMIT_MB,
+  type Snapshot,
+} from "./api";
 import { button, el } from "./dom";
 import type { DocumentSession } from "./document-session";
 import { operationLabels, type Operations } from "./operations";
@@ -43,6 +48,8 @@ function fileNote(workspace: Workspace, doc: DocumentSession) {
 }
 
 function treeMessage(workspace: Workspace) {
+  if (workspace.scope === "files" && workspace.filesTruncated)
+    return `文件太多，只列出了前 ${FILE_LIST_LIMIT.toLocaleString("zh-CN")} 个。`;
   if (!workspace.project || workspace.paths.length) return "";
   return workspace.scope === "changes"
     ? "没有待查看的改动"

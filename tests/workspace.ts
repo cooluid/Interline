@@ -48,6 +48,7 @@ let prompts = 0;
 const calls: { command: string; args: Record<string, unknown> }[] = [];
 const failures = new Map<string, string>();
 const warnings = new Map<string, string>();
+let listTruncated = false;
 let held: { resolve(): void; reject(reason: string): void } | undefined;
 const holds = new Set<string>();
 
@@ -56,6 +57,8 @@ const fixture = {
   disk: (path: string) => disk.get(path),
   setDisk: (path: string, text: string) => void disk.set(path, text),
   setBranch: (next: Partial<typeof branch>) => void Object.assign(branch, next),
+  /** Reports the file list as cut short, as for a very large plain folder. */
+  truncateList: () => void (listTruncated = true),
   /** Adds or replaces a change in the fake repository. */
   setChange: (path: string, change: Change) => void (changes[path] = change),
   /** Reports a file system change the way the Rust watcher does. */
@@ -141,7 +144,7 @@ mockIPC(
       case "read_changes":
         return snapshot();
       case "list_files":
-        return [...disk.keys()];
+        return { paths: [...disk.keys()], truncated: listTruncated };
       case "read_document": {
         if (changes[path]?.status === "N")
           return {

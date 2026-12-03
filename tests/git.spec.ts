@@ -348,3 +348,21 @@ test("Git 操作进行中不能关闭窗口", async ({ page }) => {
     .poll(() => fixture(page).calls())
     .toEqual(["push_branch", "cancel_operation", "plugin:window|destroy"]);
 });
+
+test("提交进行中可以取消，取消后保留提交信息", async ({ page }) => {
+  await page.evaluate(() => window.fixture.holdNext("commit_changes"));
+  await page.locator("#commit-message").fill("Slow hooks");
+  await page.locator("#commit").click();
+  await expect(page.locator("#status")).toHaveText("正在提交…");
+  await page.getByRole("button", { name: "取消" }).click();
+  await expect(page.locator("#status")).toHaveText("已保存");
+  await expect(page.locator("#cancel-operation")).toBeHidden();
+  await expect(page.locator("#error")).toBeHidden();
+  await expect(page.locator("#commit-message")).toHaveValue("Slow hooks");
+  await expect(page.locator("#selected-count")).toHaveText("已选 2 / 2");
+  await expect(page.locator("#commit")).toBeEnabled();
+  expect(await fixture(page).calls()).toEqual([
+    "commit_changes",
+    "cancel_operation",
+  ]);
+});

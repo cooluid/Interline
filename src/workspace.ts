@@ -7,6 +7,8 @@ export class Workspace {
   project?: Project;
   snapshot: Snapshot = emptySnapshot();
   files: string[] = [];
+  /** Whether `files` stops short of everything in the folder. */
+  filesTruncated = false;
   scope: Scope = "changes";
   /** Per scope, directories whose open state differs from that scope's default. */
   readonly toggled: Record<Scope, Set<string>> = {
@@ -61,6 +63,7 @@ export class Workspace {
     ++this.revision;
     ++this.filesRevision;
     this.files = [];
+    this.filesTruncated = false;
     this.snapshot = emptySnapshot();
     this.toggled.changes.clear();
     this.toggled.files.clear();
@@ -85,10 +88,14 @@ export class Workspace {
     for (const path of this.excluded)
       if (!state.changes[path]) this.excluded.delete(path);
     if (this.scope === "files") {
-      const list = await api.listFiles(root);
+      const listing = await api.listFiles(root);
       if (stale()) return;
-      if (JSON.stringify(this.files) !== JSON.stringify(list)) {
-        this.files = list;
+      if (
+        JSON.stringify(this.files) !== JSON.stringify(listing.paths) ||
+        this.filesTruncated !== listing.truncated
+      ) {
+        this.files = listing.paths;
+        this.filesTruncated = listing.truncated;
         changed = true;
       }
     }
@@ -105,9 +112,10 @@ export class Workspace {
     if (!project || (next === "changes" && !project.git)) return false;
     const id = ++this.filesRevision;
     if (next === "files") {
-      const files = await api.listFiles(project.root);
+      const listing = await api.listFiles(project.root);
       if (id !== this.filesRevision || project.root !== this.root) return false;
-      this.files = files;
+      this.files = listing.paths;
+      this.filesTruncated = listing.truncated;
       const parts = reveal ? reveal.split("/") : [];
       for (let i = 1; i < parts.length; i++)
         this.toggled.files.add(parts.slice(0, i).join("/"));
