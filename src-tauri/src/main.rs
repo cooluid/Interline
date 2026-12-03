@@ -344,6 +344,17 @@ async fn read_images(
     blocking(move || workspace::images(&dir, &path, base_path.as_deref(), known.as_deref())).await
 }
 
+#[tauri::command]
+async fn reveal_file(
+    root: String,
+    path: String,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<(), String> {
+    let (dir, _) = state.current(window.label(), &root)?;
+    blocking(move || workspace::reveal(&dir, &path)).await
+}
+
 // The arguments are the command's IPC parameters, plus the calling window and the state.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -480,6 +491,7 @@ fn main() {
             list_files,
             read_document,
             read_images,
+            reveal_file,
             save_document,
             commit_changes,
             push_branch,

@@ -107,6 +107,11 @@ const pictures = new Map<
   string,
   { current: ImageCopy | null; base: ImageCopy | null }
 >();
+/** Files that are not text: their sizes on disk and as committed (null: no such copy). */
+const binaries = new Map<
+  string,
+  { size: number | null; baseSize: number | null }
+>();
 /** How often pictures were read in full, and how often found unchanged. */
 const pictureReads = { full: 0, unchanged: 0 };
 
@@ -165,6 +170,12 @@ const fixture = {
     base: ImageCopy | null = null,
   ) => void pictures.set(path, { current, base }),
   pictureReads: () => ({ ...pictureReads }),
+  /** Stores a file that is not text, by its sizes (null: no such copy). */
+  setBinary: (
+    path: string,
+    size: number | null,
+    baseSize: number | null = null,
+  ) => void binaries.set(path, { size, baseSize }),
 };
 declare global {
   interface Window {
@@ -229,6 +240,7 @@ mockIPC(
           open: options.get("open"),
         };
       case "new_window":
+      case "reveal_file":
         return null;
       case "plugin:dialog|open": {
         const folder = nextFolder;
@@ -270,6 +282,20 @@ mockIPC(
       case "list_files":
         return { paths: [...disk.keys()], truncated: listTruncated };
       case "read_document": {
+        const binary = binaries.get(path);
+        if (binary)
+          return {
+            text: null,
+            base: null,
+            exists: binary.size !== null,
+            binary: true,
+            tooLarge: false,
+            directory: false,
+            encoding: null,
+            bom: false,
+            size: binary.size,
+            baseSize: input.basePath ? binary.baseSize : null,
+          };
         const stored = encoded.get(path);
         if (stored) {
           const encoding = (input.encoding as string | null) ?? stored.encoding;

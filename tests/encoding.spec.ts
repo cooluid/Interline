@@ -73,7 +73,7 @@ test("换一种编码重新打开；编码不对时保留原来的内容", async
 
 test("认不出编码的文件可以指定编码打开", async ({ page }) => {
   await open(page, "wide.txt");
-  await expect(page.locator("#file-note")).toHaveText(/编码菜单/);
+  await expect(page.locator("#file-info")).toContainText("编码菜单");
   await expect(current(page)).toHaveJSProperty("textContent", "编码未知");
   await expect(page.locator("#encoding-convert")).toHaveJSProperty(
     "disabled",
@@ -81,7 +81,7 @@ test("认不出编码的文件可以指定编码打开", async ({ page }) => {
   );
   await menu(page).selectOption("reopen:UTF-16LE");
   await expect(firstLine(page)).toHaveText("wide text");
-  await expect(page.locator("#file-note")).toBeHidden();
+  await expect(page.locator("#file-info")).toBeHidden();
   await expect(current(page)).toHaveJSProperty("textContent", "UTF-16 LE");
 });
 

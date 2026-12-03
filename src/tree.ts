@@ -4,6 +4,7 @@ import { t, type MessageKey } from "./i18n";
 import { icon, type IconName } from "./dom";
 import { describe } from "./languages";
 import { imageType } from "./image-view";
+import { fileKind } from "./file-info";
 
 interface Node {
   name: string;
@@ -109,6 +110,7 @@ export function fileIcon(name: string): IconName {
   if (kind) return kind;
   const language = describe(name)?.name;
   if (imageType(name)) kind = "image";
+  else if (fileKind(name)) kind = fileKind(name)!.icon;
   else if (!language || language === "Markdown") kind = "text";
   else if (language === "JSON") kind = "json";
   else if (/^(CSS|SCSS|Sass|LESS)$/.test(language)) kind = "braces";

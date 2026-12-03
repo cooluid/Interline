@@ -93,7 +93,8 @@ export function svgPictures(
   return { name, before: picture(before), after: picture(after), status };
 }
 
-function formatBytes(bytes: number) {
+/** A size in bytes the way the Finder writes it: 118 B, 1.2 KB, 24 MB. */
+export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB"];
   let value = bytes / 1024;

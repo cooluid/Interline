@@ -119,6 +119,9 @@ pub struct Document {
     pub encoding: Option<String>,
     /// Whether the work tree copy starts with a byte order mark, which `text` leaves out.
     pub bom: bool,
+    /// Sizes in bytes of the work tree copy and the committed copy, where there are such.
+    pub size: Option<u64>,
+    pub base_size: Option<u64>,
 }
 
 /// How a file's text is stored on disk.
@@ -644,6 +647,53 @@ fn read_head_by_name(root: &Path, path: &str, limit: u64) -> Result<Contents, St
     )?))
 }
 
+/// Shows a project file in the system file manager: selected in the Finder or Explorer, or
+/// its folder opened elsewhere. Nothing is opened or run.
+pub fn reveal(root: &Path, path: &str) -> Result<(), String> {
+    let target = local_path(root, path)?;
+    if fs::symlink_metadata(&target).is_err() {
+        return Err(tr!("这个文件已经不在了", "The file is no longer there").into());
+    }
+    let failed = io_error(tr!(
+        "无法在文件管理器中显示",
+        "Couldn't show it in the file manager"
+    ));
+    #[cfg(target_os = "macos")]
+    {
+        let status = Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(&target)
+            .status()
+            .map_err(failed)?;
+        if !status.success() {
+            return Err(tr!("访达没能显示这个文件", "The Finder couldn't show this file").into());
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Native separators, and quotes for names with spaces; Windows paths have no quotes.
+        let native: PathBuf = target.components().collect();
+        let mut select = std::ffi::OsString::from("/select,\"");
+        select.push(&native);
+        select.push("\"");
+        // Explorer reports failure even when it shows the file, so its status is not checked.
+        Command::new("explorer")
+            .raw_arg(select)
+            .status()
+            .map_err(failed)?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let folder = target.parent().unwrap_or(root);
+        Command::new("xdg-open")
+            .arg(folder)
+            .status()
+            .map_err(failed)?;
+    }
+    Ok(())
+}
+
 /// Pictures larger than this are not shown. Keep in sync with `IMAGE_LIMIT_MB` in
 /// `src/api.ts`.
 pub const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
@@ -755,30 +805,38 @@ pub fn document(
         directory: false,
         encoding: None,
         bom: false,
+        size: None,
+        base_size: None,
     };
     let mut found = None;
     match read_work_tree(&target, MAX_TEXT_BYTES)? {
         Contents::Missing => doc.exists = false,
         Contents::Directory => doc.directory = true,
-        Contents::TooLarge(_) => doc.too_large = true,
-        Contents::Bytes(bytes) => match text::decode(&bytes, chosen, None) {
-            Some(decoded) => {
-                found = Some(decoded.encoding);
-                doc.encoding = Some(decoded.encoding.name().to_owned());
-                doc.bom = decoded.bom;
-                doc.text = Some(decoded.text);
-            }
-            None => match chosen {
-                Some(encoding) => {
-                    let name = encoding.name();
-                    return Err(tr!(
+        Contents::TooLarge(size) => {
+            doc.too_large = true;
+            doc.size = Some(size);
+        }
+        Contents::Bytes(bytes) => {
+            doc.size = Some(bytes.len() as u64);
+            match text::decode(&bytes, chosen, None) {
+                Some(decoded) => {
+                    found = Some(decoded.encoding);
+                    doc.encoding = Some(decoded.encoding.name().to_owned());
+                    doc.bom = decoded.bom;
+                    doc.text = Some(decoded.text);
+                }
+                None => match chosen {
+                    Some(encoding) => {
+                        let name = encoding.name();
+                        return Err(tr!(
                         format!("这个文件不是有效的 {name} 文本，没有改用这个编码打开"),
                         format!("This file isn't valid {name} text, so it wasn't reopened in that encoding")
                     ));
-                }
-                None => doc.binary = true,
-            },
-        },
+                    }
+                    None => doc.binary = true,
+                },
+            }
+        }
     }
     // A submodule's or nested repository's own contents are not shown.
     if doc.directory {
@@ -788,8 +846,12 @@ pub fn document(
         local_path(root, old)?;
         match read_head(root, old, MAX_TEXT_BYTES)? {
             Contents::Missing | Contents::Directory => {}
-            Contents::TooLarge(_) => doc.too_large = true,
+            Contents::TooLarge(size) => {
+                doc.too_large = true;
+                doc.base_size = Some(size);
+            }
             Contents::Bytes(bytes) => {
+                doc.base_size = Some(bytes.len() as u64);
                 // The committed copy usually has the work tree copy's encoding.
                 let decoded = chosen
                     .and_then(|encoding| text::decode(&bytes, Some(encoding), None))
@@ -1256,6 +1318,54 @@ mod tests {
             })
         );
         assert!(images(&root, "../outside.png", None, None).is_err());
+    }
+
+    #[test]
+    fn reveals_only_files_inside_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        // Only refusals are tested: a file that exists would open a Finder window.
+        assert!(reveal(&root, "../outside.bin").is_err());
+        assert!(reveal(&root, ".git/config").is_err());
+        assert!(reveal(&root, "missing.bin").is_err());
+    }
+
+    #[test]
+    fn reports_sizes_of_binary_files_and_their_committed_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "{args:?}");
+        run(&["init", "-q"]);
+        fs::write(root.join("data.bin"), [0u8, 1, 2, 3]).unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "first",
+        ]);
+        fs::write(root.join("data.bin"), [0u8, 1, 2, 3, 4, 5]).unwrap();
+        let doc = document(&root, "data.bin", Some("data.bin"), None).unwrap();
+        assert!(doc.binary);
+        assert_eq!((doc.size, doc.base_size), (Some(6), Some(4)));
+        let huge = fs::File::create(root.join("huge.log")).unwrap();
+        huge.set_len(MAX_TEXT_BYTES + 1).unwrap();
+        let large = document(&root, "huge.log", None, None).unwrap();
+        assert_eq!(
+            (large.size, large.base_size),
+            (Some(MAX_TEXT_BYTES + 1), None)
+        );
+        fs::remove_file(root.join("data.bin")).unwrap();
+        let gone = document(&root, "data.bin", Some("data.bin"), None).unwrap();
+        assert_eq!(
+            (gone.exists, gone.size, gone.base_size),
+            (false, None, Some(4))
+        );
     }
 
     #[test]

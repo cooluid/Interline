@@ -106,10 +106,28 @@ export const en: Record<keyof typeof zh, Message> = {
     "This is another Git repository and is not committed with this project. Add it as a submodule in a terminal, or commit in its own repository.",
   "note.directory":
     "This is a folder, such as a submodule, with no text to show.",
-  "note.tooLarge":
-    "This file is larger than {size} MB and is not shown, to keep the app responsive.",
-  "note.binary":
-    "This file is binary, or its encoding is not recognised. If it is text, reopen it with another encoding from the menu at the bottom right.",
+  "info.size": "Size",
+  "info.binary": "This isn't a text file, so it doesn't open here.",
+  "info.tooLarge":
+    "This file is larger than {size} MB, so it doesn't open here, to keep the app responsive.",
+  "info.deleted":
+    "The file was deleted. The button in the title bar restores it.",
+  "info.encodingHint":
+    "If it is text after all, reopen it with another encoding from the menu at the bottom right.",
+  "reveal.mac": "Show in Finder",
+  "reveal.windows": "Show in Explorer",
+  "reveal.other": "Open Containing Folder",
+  "kind.pdf": "PDF document",
+  "kind.audio": "Audio",
+  "kind.video": "Video",
+  "kind.font": "Font",
+  "kind.archive": "Archive or package",
+  "kind.office": "Office document",
+  "kind.program": "Program or library",
+  "kind.database": "Database",
+  "kind.design": "Design file",
+  "kind.text": "Text file",
+  "kind.binary": "Binary file",
   "error.close": "Dismiss",
   "image.before": "Before",
   "image.after": "After",

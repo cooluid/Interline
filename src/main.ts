@@ -98,6 +98,10 @@ const assistant = new CommitAssistant(
 const view: View = new View(workspace, doc, operations, {
   renderAssistant: () => assistant.render(),
   select: (path) => run(() => doc.select(path)),
+  reveal: (path) =>
+    run(async () => {
+      if (workspace.root) await api.revealFile(workspace.root, path);
+    }),
   toggle: (path) => {
     workspace.toggle(path);
     view.tree();
@@ -388,6 +392,7 @@ async function applyLocale() {
     localizeChrome();
     settingsDialog.localize();
     view.imageView.localize();
+    view.fileInfo.localize();
     editorSettingsChanged();
     doc.editor?.applySettings();
     view.tree();

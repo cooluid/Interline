@@ -89,8 +89,9 @@ test("磁盘在刷新前已变化时，保存被拒绝并显示原因", async ({
 
 test("超过大小上限的文件只显示提示", async ({ page }) => {
   await openFile(page, "huge.log");
-  await expect(page.locator("#file-note")).toBeVisible();
-  await expect(page.locator("#file-note")).toContainText("10 MB");
+  await expect(page.locator("#file-info")).toBeVisible();
+  await expect(page.locator("#file-info")).toContainText("文本文件");
+  await expect(page.locator("#file-info")).toContainText("10 MB");
   await expect(page.locator("#editor")).toBeHidden();
   await expect(page.locator("#file-tools")).toBeHidden();
 });

@@ -1626,6 +1626,64 @@ footer {
   color: var(--red);
 }
 #conflict,
+/* Files that open in other apps: kind, sizes and a button to show them in the Finder. */
+.file-info {
+  max-width: 420px;
+  padding: 20px 24px 40px;
+  text-align: center;
+}
+.file-info-icon svg {
+  width: 40px;
+  height: 40px;
+  color: var(--muted);
+  stroke-width: 1.3;
+}
+.empty .file-info h2 {
+  margin: 12px 0 2px;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.file-info-kind {
+  margin: 0 0 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.file-info-sizes {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  gap: 4px 16px;
+  margin: 0 0 16px;
+  font-size: 12px;
+}
+.file-info-sizes div {
+  display: contents;
+}
+.file-info-sizes dt {
+  color: var(--muted);
+  text-align: right;
+}
+.file-info-sizes dd {
+  margin: 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.file-info-reason,
+.file-info-hint {
+  text-wrap: balance;
+}
+.file-info-reason {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--soft);
+}
+#reveal-file {
+  border: 1px solid var(--line);
+}
+.file-info-hint {
+  margin: 18px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
 /* Pictures: the committed copy and the current one side by side, stacked when narrow. */
 #image-view {
   flex: 1;

@@ -36,6 +36,9 @@ export interface FileData {
   encoding: string | null;
   /** Whether the file starts with a byte order mark, which `text` leaves out. */
   bom: boolean;
+  /** Sizes in bytes on disk and as committed, where there are such copies. */
+  size?: number | null;
+  baseSize?: number | null;
 }
 /** How a file's text is stored on disk. */
 export interface Stored {
@@ -120,6 +123,9 @@ export const api = {
     basePath: string | null,
     known: string | null,
   ) => invoke<Images>("read_images", { root, path, basePath, known }),
+  /** Shows a project file in the Finder (Explorer, or its folder elsewhere). */
+  revealFile: (root: string, path: string) =>
+    invoke<void>("reveal_file", { root, path }),
   /** Writes `after` over a file that still holds `before`; `saveAs` changes its encoding. */
   saveDocument: (
     root: string,

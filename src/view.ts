@@ -1,9 +1,4 @@
-import {
-  changeLabel,
-  FILE_LIST_LIMIT,
-  TEXT_LIMIT_MB,
-  type Snapshot,
-} from "./api";
+import { changeLabel, FILE_LIST_LIMIT, type Snapshot } from "./api";
 import { button, el, icon } from "./dom";
 import { preferences } from "./preferences";
 import { currentLocale, t } from "./i18n";
@@ -11,10 +6,13 @@ import type { DocumentSession } from "./document-session";
 import { operationLabels, type Operations } from "./operations";
 import { FileTree } from "./tree";
 import { ImageView, isSvg } from "./image-view";
+import { FileInfoView, fileKind, type FileInfo } from "./file-info";
 import type { Workspace } from "./workspace";
 
 export interface ViewActions {
   select(path: string): void;
+  /** Shows a project file in the Finder. */
+  reveal(path: string): void;
   toggle(path: string): void;
   renderAssistant(): void;
 }
@@ -50,9 +48,26 @@ function encodingName(encoding: string, bom: boolean) {
 function fileNote(workspace: Workspace, doc: DocumentSession) {
   if (workspace.change(doc.path)?.status === "N") return t("note.nested");
   if (doc.file?.directory) return t("note.directory");
-  if (doc.file?.tooLarge) return t("note.tooLarge", { size: TEXT_LIMIT_MB });
-  if (doc.file?.binary) return t("note.binary");
   return "";
+}
+
+/** What the info page shows, for a file that opens neither as text nor as a picture. */
+function fileInfo(
+  workspace: Workspace,
+  doc: DocumentSession,
+): FileInfo | undefined {
+  const { file } = doc;
+  const status = workspace.change(doc.path)?.status;
+  if (!file || doc.images || file.directory || status === "N") return;
+  if (!file.binary && !file.tooLarge) return;
+  return {
+    path: doc.path,
+    status,
+    exists: file.exists,
+    size: file.size ?? null,
+    baseSize: file.baseSize ?? null,
+    tooLarge: file.tooLarge,
+  };
 }
 
 function treeMessage(workspace: Workspace) {
@@ -136,13 +151,16 @@ function renderBranchActions(
 export class View {
   readonly fileTree = new FileTree(el("tree"), el("tree-area"));
   readonly imageView = new ImageView(el("image-view"));
+  readonly fileInfo: FileInfoView;
 
   constructor(
     private readonly workspace: Workspace,
     private readonly doc: DocumentSession,
     private readonly operations: Operations,
     private readonly actions: ViewActions,
-  ) {}
+  ) {
+    this.fileInfo = new FileInfoView(el("file-info"), actions.reveal);
+  }
 
   status() {
     const { workspace, doc, operations } = this;
@@ -154,12 +172,15 @@ export class View {
     el("crumb").textContent = doc.path.split("/").slice(0, -1).join(" / ");
     el("file-location").title = doc.path;
     const pictures = doc.pictures;
-    const note = pictures ? "" : fileNote(workspace, doc);
+    const info = pictures ? undefined : fileInfo(workspace, doc);
+    const note = pictures || info ? "" : fileNote(workspace, doc);
     el("file-note").textContent = note;
     el("file-note").hidden = !note;
-    el("editor").hidden = !!note || !!pictures;
+    el("editor").hidden = !!note || !!pictures || !!info;
     el("image-view").hidden = !pictures;
+    el("file-info").hidden = !info;
     this.imageView.show(pictures);
+    this.fileInfo.show(info);
 
     const discardable = operations.discardable;
     el("file-tools").hidden = !editor && !discardable;
@@ -201,8 +222,14 @@ export class View {
 
     const encoding = el<HTMLSelectElement>("encoding");
     const picker = el("encoding-picker");
+    // Pictures and files of a known kind, such as PDFs, are not text in any encoding.
     picker.hidden =
-      !file || !file.exists || file.tooLarge || file.directory || !!doc.images;
+      !file ||
+      !file.exists ||
+      file.tooLarge ||
+      file.directory ||
+      !!doc.images ||
+      (file.binary && !!fileKind(doc.path));
     encoding.value = "";
     encoding.disabled = doc.loading || doc.saving || !!operations.running;
     const encodingText = file?.encoding
