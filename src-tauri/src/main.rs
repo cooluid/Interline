@@ -1,23 +1,33 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod repository;
 mod watch;
 mod workspace;
 
+use repository::Repo;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, RunEvent, State};
+
+const BROKEN_STATE: &str = "内部状态异常，请重新打开项目";
 
 struct OpenProject {
     root: PathBuf,
     git: bool,
     _watcher: watch::ProjectWatcher,
 }
+
 #[derive(Default)]
-struct Session(Mutex<Option<OpenProject>>);
+struct Session {
+    project: Mutex<Option<OpenProject>>,
+    /// Cancellation flag of the Git operation in progress; at most one runs at a time.
+    operation: Mutex<Option<Arc<AtomicBool>>>,
+}
 
 impl Session {
     fn current(&self, root: &str) -> Result<(PathBuf, bool), String> {
-        let guard = self.0.lock().map_err(|_| "内部状态异常，请重新打开项目")?;
+        let guard = self.project.lock().map_err(|_| BROKEN_STATE)?;
         let project = guard
             .as_ref()
             .filter(|p| p.root == Path::new(root))
@@ -41,6 +51,31 @@ async fn blocking<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(job)
         .await
         .map_err(|e| format!("后台任务失败：{e}"))?
+}
+
+/// Runs a user-started Git operation that `cancel_operation` can stop.
+async fn operation(
+    state: &Session,
+    root: &str,
+    job: impl FnOnce(&Repo) -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    let (dir, git) = state.current(root)?;
+    if !git {
+        return Err("这个文件夹不是 Git 仓库".into());
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut running = state.operation.lock().map_err(|_| BROKEN_STATE)?;
+        if running.is_some() {
+            return Err("另一个 Git 操作还没有完成".into());
+        }
+        *running = Some(cancel.clone());
+    }
+    let result = blocking(move || job(&Repo::new(&dir, &cancel))).await;
+    if let Ok(mut running) = state.operation.lock() {
+        *running = None;
+    }
+    result
 }
 
 #[tauri::command]
@@ -73,7 +108,7 @@ async fn open_project(
         git: project.git,
         warning: project.warning,
     };
-    *state.0.lock().map_err(|_| "内部状态异常，请重新打开项目")? = Some(OpenProject {
+    *state.project.lock().map_err(|_| BROKEN_STATE)? = Some(OpenProject {
         root,
         git: project.git,
         _watcher: watcher,
@@ -119,6 +154,49 @@ async fn save_document(
     blocking(move || workspace::save(&dir, &path, &before, &after)).await
 }
 
+#[tauri::command]
+async fn commit_changes(
+    root: String,
+    paths: Vec<String>,
+    message: String,
+    state: State<'_, Session>,
+) -> Result<(), String> {
+    operation(&state, &root, move |repo| {
+        repository::commit(repo, &paths, &message)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn push_branch(root: String, state: State<'_, Session>) -> Result<(), String> {
+    operation(&state, &root, repository::push).await
+}
+
+#[tauri::command]
+async fn pull_branch(root: String, state: State<'_, Session>) -> Result<(), String> {
+    operation(&state, &root, repository::pull).await
+}
+
+#[tauri::command]
+async fn discard_change(
+    root: String,
+    path: String,
+    state: State<'_, Session>,
+) -> Result<(), String> {
+    operation(&state, &root, move |repo| {
+        repository::discard(repo, &path, &repository::move_to_trash)
+    })
+    .await
+}
+
+#[tauri::command]
+fn cancel_operation(state: State<'_, Session>) -> Result<(), String> {
+    if let Some(cancel) = state.operation.lock().map_err(|_| BROKEN_STATE)?.as_ref() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -128,7 +206,12 @@ fn main() {
             read_changes,
             list_files,
             read_document,
-            save_document
+            save_document,
+            commit_changes,
+            push_branch,
+            pull_branch,
+            discard_change,
+            cancel_operation
         ])
         .build(tauri::generate_context!())
         .expect("无法启动 Interline")

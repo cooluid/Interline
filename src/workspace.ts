@@ -13,6 +13,8 @@ export class Workspace {
     changes: new Set(),
     files: new Set(),
   };
+  /** Changed files left out of the next commit; new changes start included. */
+  readonly excluded = new Set<string>();
   // Bumped whenever earlier requests should be ignored once they return.
   private revision = 0;
   private filesRevision = 0;
@@ -28,6 +30,19 @@ export class Workspace {
   change(path: string) {
     return path ? this.snapshot.changes[path] : undefined;
   }
+  get selected() {
+    return Object.keys(this.snapshot.changes).filter(
+      (path) => !this.excluded.has(path),
+    );
+  }
+  readonly selection = {
+    has: (path: string) => !this.excluded.has(path),
+    set: (paths: string[], included: boolean) => {
+      for (const path of paths)
+        if (included) this.excluded.delete(path);
+        else this.excluded.add(path);
+    },
+  };
 
   async open(folder: string) {
     const next = await api.openProject(folder);
@@ -38,6 +53,7 @@ export class Workspace {
     this.snapshot = emptySnapshot();
     this.toggled.changes.clear();
     this.toggled.files.clear();
+    this.excluded.clear();
     this.scope = next.git ? "changes" : "files";
     return next;
   }
@@ -55,6 +71,8 @@ export class Workspace {
     if (stale()) return;
     let changed = JSON.stringify(state) !== JSON.stringify(this.snapshot);
     this.snapshot = state;
+    for (const path of this.excluded)
+      if (!state.changes[path]) this.excluded.delete(path);
     if (this.scope === "files") {
       const list = await api.listFiles(root);
       if (stale()) return;

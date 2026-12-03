@@ -34,7 +34,37 @@ pub struct Change {
 #[derive(Serialize, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub branch: Option<String>,
+    /// The tracked remote branch, such as `origin/main`.
+    pub upstream: Option<String>,
+    /// Commits not yet pushed and not yet pulled, as of the last fetch.
+    pub ahead: u32,
+    pub behind: u32,
     pub changes: BTreeMap<String, Change>,
+}
+
+fn parse_branch(header: &str, into: &mut Snapshot) {
+    let (names, tracking) = match header.split_once(" [") {
+        Some((names, rest)) => (names, rest.trim_end_matches(']')),
+        None => (header, ""),
+    };
+    let names = names
+        .strip_prefix("No commits yet on ")
+        .or_else(|| names.strip_prefix("Initial commit on "))
+        .unwrap_or(names);
+    let (branch, upstream) = match names.split_once("...") {
+        Some((branch, upstream)) => (branch, Some(upstream)),
+        None => (names, None),
+    };
+    into.branch = Some(branch.to_owned());
+    into.upstream = upstream.map(str::to_owned);
+    for part in tracking.split(", ") {
+        let count = |prefix| part.strip_prefix(prefix).and_then(|n| n.parse().ok());
+        if let Some(n) = count("ahead ") {
+            into.ahead = n;
+        } else if let Some(n) = count("behind ") {
+            into.behind = n;
+        }
+    }
 }
 
 #[derive(Serialize, Debug)]
@@ -104,7 +134,8 @@ fn find_git() -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-pub fn git(root: &Path, args: &[&str]) -> Result<Output, String> {
+/// A Git command for `root`; arguments added by the caller follow the global options.
+pub fn command(root: &Path) -> Result<Command, String> {
     let program = git_program().ok_or("未找到 Git")?;
     let mut command = Command::new(program);
     #[cfg(windows)]
@@ -114,12 +145,20 @@ pub fn git(root: &Path, args: &[&str]) -> Result<Output, String> {
     }
     command
         .env("LC_ALL", "C")
+        // Git must never wait for input that the app cannot provide.
+        .env("GIT_TERMINAL_PROMPT", "0")
         // Opening a folder must never run programs named by the repository's own config.
         .args(["-c", "core.fsmonitor=false"])
         .arg("--no-optional-locks")
         .arg("-C")
-        .arg(root)
+        .arg(root);
+    Ok(command)
+}
+
+pub fn git(root: &Path, args: &[&str]) -> Result<Output, String> {
+    command(root)?
         .args(args)
+        .stdin(std::process::Stdio::null())
         .output()
         .map_err(io_error("无法运行 Git"))
 }
@@ -210,12 +249,7 @@ pub fn parse_status(raw: &[u8]) -> Snapshot {
     let mut rows = raw.split(|&byte| byte == 0).filter(|row| !row.is_empty());
     while let Some(row) = rows.next() {
         if let Some(header) = row.strip_prefix(b"## ") {
-            let header = String::from_utf8_lossy(header);
-            let label = header
-                .strip_prefix("No commits yet on ")
-                .or_else(|| header.strip_prefix("Initial commit on "))
-                .unwrap_or(&header);
-            result.branch = Some(label.split("...").next().unwrap_or(label).to_owned());
+            parse_branch(&String::from_utf8_lossy(header), &mut result);
             continue;
         }
         if row.len() < 4 {
@@ -309,16 +343,23 @@ pub fn files(root: &Path, is_git: bool) -> Result<Vec<String>, String> {
     Ok(paths)
 }
 
-fn local_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
-    let path = Path::new(relative);
-    if relative.is_empty()
-        || path
-            .components()
-            .any(|p| !matches!(p, Component::Normal(_)))
-    {
-        return Err("文件路径无效".into());
+/// A project-relative path made only of normal components, outside `.git`.
+pub fn relative(path: &str) -> Result<&Path, String> {
+    let parsed = Path::new(path);
+    let valid = !path.is_empty()
+        && parsed.components().all(|p| match p {
+            Component::Normal(name) => !name.eq_ignore_ascii_case(".git"),
+            _ => false,
+        });
+    if valid {
+        Ok(parsed)
+    } else {
+        Err("文件路径无效".into())
     }
-    let full = root.join(path);
+}
+
+pub fn local_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
+    let full = root.join(relative(relative_path)?);
     // Refuse links here so edits never follow a path outside the chosen project.
     let mut ancestor = Some(full.as_path());
     while let Some(p) = ancestor {
@@ -462,6 +503,20 @@ mod tests {
         for (raw, branch) in cases {
             assert_eq!(parse_status(raw).branch.as_deref(), Some(branch));
         }
+    }
+
+    #[test]
+    fn parses_tracking_information() {
+        let snapshot = parse_status(b"## main...origin/main [ahead 2, behind 3]\0");
+        assert_eq!(snapshot.upstream.as_deref(), Some("origin/main"));
+        assert_eq!((snapshot.ahead, snapshot.behind), (2, 3));
+        let behind = parse_status(b"## dev...upstream/dev [behind 1]\0");
+        assert_eq!((behind.ahead, behind.behind), (0, 1));
+        let gone = parse_status(b"## topic...origin/topic [gone]\0");
+        assert_eq!(gone.upstream.as_deref(), Some("origin/topic"));
+        assert_eq!((gone.ahead, gone.behind), (0, 0));
+        let local = parse_status(b"## No commits yet on main\0");
+        assert_eq!(local.upstream, None);
     }
 
     #[test]

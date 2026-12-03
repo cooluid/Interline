@@ -15,6 +15,9 @@ import {
   Braces,
   FileCode,
   FileJson,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Undo2,
   type IconNode,
 } from "lucide";
 
@@ -34,6 +37,9 @@ const icons = {
   braces: Braces,
   script: FileCode,
   json: FileJson,
+  pull: ArrowDownToLine,
+  push: ArrowUpFromLine,
+  discard: Undo2,
 } satisfies Record<string, IconNode>;
 export type IconName = keyof typeof icons;
 

@@ -137,8 +137,11 @@ export class DocumentSession {
     this.host.status();
   }
 
-  /** Re-reads the open file after a workspace change; `isCurrent` reports staleness. */
-  async refresh(isCurrent: () => boolean) {
+  /**
+   * Re-reads the open file after a workspace change; `isCurrent` reports staleness.
+   * `dropDraft` accepts the disk contents even over unsaved edits.
+   */
+  async refresh(isCurrent: () => boolean, dropDraft = false) {
     if (!this.path || !this.file || this.saving || this.loading) return;
     const path = this.path;
     const id = this.loadId;
@@ -151,7 +154,7 @@ export class DocumentSession {
       this.saving
     )
       return;
-    if (this.dirty) {
+    if (this.dirty && !dropDraft) {
       // Keep the draft. Only a new Git base is taken over; a changed disk text is a conflict.
       this.conflicted =
         data.text !== this.file.text || data.exists !== this.file.exists;

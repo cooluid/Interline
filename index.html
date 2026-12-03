@@ -30,7 +30,12 @@
             <span id="change-label"></span>
           </div>
           <div id="file-tools" hidden>
-            <div class="modes" role="group" aria-label="文件视图">
+            <div
+              id="view-modes"
+              class="modes"
+              role="group"
+              aria-label="文件视图"
+            >
               <button id="diff-mode" aria-label="改动对照" title="改动对照">
                 <i data-icon="diff"></i><span>改动对照</span>
               </button>
@@ -38,6 +43,15 @@
                 <i data-icon="code"></i><span>文件内容</span>
               </button>
             </div>
+            <button
+              id="discard"
+              class="icon-button"
+              aria-label="放弃改动"
+              title="放弃改动"
+              hidden
+            >
+              <i data-icon="discard"></i>
+            </button>
             <button
               id="save"
               class="icon-button"
@@ -67,8 +81,36 @@
             <div id="tree" role="tree" aria-label="项目文件树"></div>
             <div id="tree-message" class="tree-message"></div>
           </div>
+          <form id="commit-panel" class="commit-panel" hidden>
+            <label class="select-all">
+              <input id="select-all" type="checkbox" />
+              <span id="selected-count"></span>
+            </label>
+            <textarea
+              id="commit-message"
+              rows="3"
+              placeholder="提交信息"
+              aria-label="提交信息"
+              spellcheck="false"
+            ></textarea>
+            <button id="commit" type="submit" class="primary" disabled>
+              提交
+            </button>
+          </form>
           <div class="sidebar-foot">
             <i data-icon="branch"></i><span id="branch">本地工作区</span>
+            <span id="sync" class="sync" hidden
+              ><span id="ahead"></span><span id="behind"></span
+            ></span>
+            <button id="cancel-operation" class="foot-cancel" hidden>
+              取消
+            </button>
+            <button id="pull" class="foot-button" aria-label="拉取" hidden>
+              <i data-icon="pull"></i>
+            </button>
+            <button id="push" class="foot-button" aria-label="推送" hidden>
+              <i data-icon="push"></i>
+            </button>
           </div>
         </aside>
         <main>

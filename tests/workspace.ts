@@ -18,21 +18,45 @@ const disk = new Map([
   ["huge.log", ""],
 ]);
 const tooLarge = new Set(["huge.log"]);
-const changes = {
+/** Files deleted from the fake disk, which then read as missing. */
+const removed = new Set<string>();
+const head = (path: string) =>
+  path === "short.txt"
+    ? null
+    : (disk.get(path) ?? "").replace("Line 1000\n", "Previous value\n");
+const changes: Record<string, { status: string; oldPath: string | null }> = {
   "short.txt": { status: "A", oldPath: null },
   "large.txt": { status: "M", oldPath: null },
 };
+const branch = {
+  upstream: "origin/main" as string | null,
+  ahead: 0,
+  behind: 0,
+};
 let confirmAnswer = true;
 let prompts = 0;
+const calls: { command: string; args: Record<string, unknown> }[] = [];
+const failures = new Map<string, string>();
+let held: { reject(reason: string): void } | undefined;
+const holds = new Set<string>();
 
-/** Lets tests change the fake disk and answer dialogs. */
+/** Lets tests change the fake disk and repository and answer dialogs. */
 const fixture = {
   disk: (path: string) => disk.get(path),
   setDisk: (path: string, text: string) => void disk.set(path, text),
+  setBranch: (next: Partial<typeof branch>) => void Object.assign(branch, next),
   /** Reports a file system change the way the Rust watcher does. */
   changed: () => emit("workspace-changed", root),
   answerConfirm: (answer: boolean) => void (confirmAnswer = answer),
   prompts: () => prompts,
+  /** Commands received, without the read-only ones. */
+  calls: () => calls.map((c) => c.command),
+  lastCall: (command: string) =>
+    calls.filter((c) => c.command === command).pop()?.args,
+  failNext: (command: string, message: string) =>
+    void failures.set(command, message),
+  /** Keeps the next call of `command` running until it is cancelled. */
+  holdNext: (command: string) => void holds.add(command),
 };
 declare global {
   interface Window {
@@ -41,10 +65,29 @@ declare global {
 }
 window.fixture = fixture;
 
+function snapshot() {
+  return gitMissing
+    ? { branch: null, upstream: null, ahead: 0, behind: 0, changes: {} }
+    : { branch: "main", ...branch, changes: structuredClone(changes) };
+}
+
+async function operation(command: string, effect: () => void) {
+  const failure = failures.get(command);
+  failures.delete(command);
+  if (failure) throw failure;
+  if (holds.delete(command))
+    await new Promise<void>((_, reject) => (held = { reject }));
+  effect();
+  return null;
+}
+
 mockWindows("main");
 mockIPC(
   (command, args) => {
-    const input = args as Record<string, string>;
+    const input = args as Record<string, unknown>;
+    const path = input.path as string;
+    if (!/^(read_|list_|open_|plugin:event)/.test(command))
+      calls.push({ command, args: input });
     switch (command) {
       case "open_project":
         return gitMissing
@@ -56,16 +99,22 @@ mockIPC(
             }
           : { root, name: "Fixture", git: true, warning: null };
       case "read_changes":
-        return gitMissing
-          ? { branch: null, changes: {} }
-          : { branch: "main", changes };
+        return snapshot();
       case "list_files":
         return [...disk.keys()];
       case "read_document": {
-        const text = disk.get(input.path);
+        const text = disk.get(path);
+        if (text === undefined && removed.has(path))
+          return {
+            text: null,
+            base: input.basePath ? head(path) : null,
+            exists: false,
+            binary: false,
+            tooLarge: false,
+          };
         if (text === undefined)
-          throw new Error("Unknown fixture file: " + input.path);
-        if (tooLarge.has(input.path))
+          throw new Error("Unknown fixture file: " + path);
+        if (tooLarge.has(path))
           return {
             text: null,
             base: null,
@@ -75,23 +124,47 @@ mockIPC(
           };
         return {
           text,
-          base:
-            input.path === "short.txt"
-              ? null
-              : text.replace("Line 1000\n", "Previous value\n"),
+          base: input.basePath ? head(path) : null,
           exists: true,
           binary: false,
           tooLarge: false,
         };
       }
       case "save_document":
-        if (disk.get(input.path) !== input.before)
+        if (disk.get(path) !== input.before)
           throw "磁盘上的文件已变化。请先复制需要保留的编辑，再重新载入文件。";
-        disk.set(input.path, input.after);
+        disk.set(path, input.after as string);
         return null;
-      case "plugin:dialog|message":
+      case "commit_changes":
+        return operation(command, () => {
+          for (const committed of input.paths as string[])
+            delete changes[committed];
+          branch.ahead++;
+        });
+      case "push_branch":
+        return operation(command, () => void (branch.ahead = 0));
+      case "pull_branch":
+        return operation(command, () => void (branch.behind = 0));
+      case "discard_change":
+        return operation(command, () => {
+          const base = head(path);
+          if (base === null) {
+            disk.delete(path);
+            removed.add(path);
+          } else disk.set(path, base);
+          delete changes[path];
+        });
+      case "cancel_operation":
+        held?.reject("操作已取消");
+        held = undefined;
+        return null;
+      case "plugin:dialog|message": {
         prompts++;
-        return confirmAnswer ? "放弃编辑" : "继续编辑";
+        const [ok, cancel] = (
+          input.buttons as { OkCancelCustom: [string, string] }
+        ).OkCancelCustom;
+        return confirmAnswer ? ok : cancel;
+      }
       default:
         throw new Error("Unexpected IPC command: " + command);
     }

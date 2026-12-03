@@ -1,6 +1,7 @@
 import { changeLabels, TEXT_LIMIT_MB } from "./api";
 import { button, el } from "./dom";
 import type { DocumentSession } from "./document-session";
+import { operationLabels, type Operations } from "./operations";
 import { renderTree } from "./tree";
 import type { Workspace } from "./workspace";
 
@@ -9,7 +10,17 @@ export interface ViewActions {
   toggle(path: string): void;
 }
 
-function statusText(workspace: Workspace, doc: DocumentSession) {
+const DETACHED = "HEAD (no branch)";
+
+function statusText(
+  workspace: Workspace,
+  doc: DocumentSession,
+  operations: Operations,
+) {
+  if (operations.running)
+    return operations.cancelling
+      ? "正在取消…"
+      : operationLabels[operations.running];
   if (doc.loading) return "正在读取…";
   if (doc.saving) return "正在保存…";
   if (doc.conflicted) return "磁盘内容已变化";
@@ -33,16 +44,23 @@ function treeMessage(workspace: Workspace) {
     : "文件夹中没有可浏览的文件";
 }
 
-/** Writes workspace and document state into the page. */
+function label(id: string, text: string) {
+  const target = button(id);
+  target.title = text;
+  target.setAttribute("aria-label", text);
+}
+
+/** Writes workspace, document and operation state into the page. */
 export class View {
   constructor(
     private readonly workspace: Workspace,
     private readonly doc: DocumentSession,
+    private readonly operations: Operations,
     private readonly actions: ViewActions,
   ) {}
 
   status() {
-    const { workspace, doc } = this;
+    const { workspace, doc, operations } = this;
     const { editor, file } = doc;
     const dirty = doc.dirty;
     const change = workspace.change(doc.path);
@@ -55,19 +73,33 @@ export class View {
     el("file-note").hidden = !note;
     el("editor").hidden = !!note;
 
-    el("file-tools").hidden = !editor;
-    button("save").disabled = !dirty || doc.saving || doc.conflicted;
-    el("status").textContent = statusText(workspace, doc);
+    const discardable = operations.discardable;
+    el("file-tools").hidden = !editor && !discardable;
+    el("view-modes").hidden = !editor;
+    button("save").hidden = !editor;
+    button("save").disabled =
+      !dirty || doc.saving || doc.conflicted || !!operations.running;
+    button("discard").hidden = !discardable;
+    button("discard").disabled = operations.busy;
+    label(
+      "discard",
+      discardable?.status === "D"
+        ? "恢复文件"
+        : discardable?.status === "A"
+          ? "删除新文件"
+          : "放弃改动",
+    );
+    el("status").textContent = statusText(workspace, doc, operations);
     el("status").previousElementSibling!.classList.toggle(
       "unsaved",
-      dirty || doc.conflicted,
+      dirty || doc.conflicted || !!operations.running,
     );
     el("conflict").hidden = !doc.conflicted;
 
-    const label = el("change-label");
-    label.textContent = change ? changeLabels[change.status] : "";
-    label.className = change ? "b-" + change.status : "";
-    label.hidden = !change;
+    const badge = el("change-label");
+    badge.textContent = change ? changeLabels[change.status] : "";
+    badge.className = change ? "b-" + change.status : "";
+    badge.hidden = !change;
 
     el("diff-mode").hidden = !change && !(workspace.project?.git && dirty);
     el("edit-mode").hidden = !!file && !file.exists;
@@ -83,6 +115,69 @@ export class View {
     } else {
       el("cursor").textContent = "";
     }
+    this.git();
+  }
+
+  /** The commit panel and the branch bar. */
+  private git() {
+    const { workspace, operations } = this;
+    const { project, scope, snapshot } = workspace;
+    const repository = !!project?.git;
+    const busy = operations.busy;
+    button("open").disabled = busy;
+    button("welcome-open").disabled = busy;
+
+    const total = Object.keys(snapshot.changes).length;
+    const chosen = workspace.selected.length;
+    el("commit-panel").hidden = !repository || scope !== "changes" || !total;
+    const all = el<HTMLInputElement>("select-all");
+    all.checked = total > 0 && chosen === total;
+    all.indeterminate = chosen > 0 && chosen < total;
+    all.disabled = !!operations.running;
+    el("selected-count").textContent = `已选 ${chosen} / ${total}`;
+    const message = el<HTMLTextAreaElement>("commit-message");
+    message.disabled = !!operations.running;
+    const commit = button("commit");
+    commit.disabled = !chosen || !message.value.trim() || busy;
+    commit.textContent =
+      operations.running === "commit"
+        ? operationLabels.commit
+        : chosen
+          ? `提交 ${chosen} 个文件`
+          : "提交";
+
+    const { ahead, behind, upstream } = snapshot;
+    el("branch").textContent =
+      snapshot.branch === DETACHED
+        ? "未在分支上"
+        : snapshot.branch || (project ? "本地文件夹" : "本地工作区");
+    el("sync").hidden = !repository || (!ahead && !behind);
+    el("ahead").textContent = ahead ? "↑" + ahead : "";
+    el("ahead").title = `${ahead} 个提交尚未推送`;
+    el("behind").textContent = behind ? "↓" + behind : "";
+    el("behind").title = `远程有 ${behind} 个新提交（截至上次拉取）`;
+    button("pull").hidden = !repository;
+    button("push").hidden = !repository;
+    button("pull").disabled = busy || !upstream;
+    button("push").disabled = busy || (!!upstream && !ahead);
+    label(
+      "pull",
+      upstream ? `从 ${upstream} 拉取` : "当前分支还没有对应的远程分支",
+    );
+    label(
+      "push",
+      !upstream
+        ? "发布分支到远程仓库"
+        : ahead
+          ? `推送 ${ahead} 个提交到 ${upstream}`
+          : "没有需要推送的提交",
+    );
+    const cancel = button("cancel-operation");
+    cancel.hidden =
+      !operations.running ||
+      operations.running === "discard" ||
+      operations.running === "commit";
+    cancel.disabled = operations.cancelling;
   }
 
   tree() {
@@ -96,14 +191,23 @@ export class View {
     button("changes").disabled = !project?.git;
     button("files").disabled = !project;
     el("tree-message").textContent = treeMessage(workspace);
-    el("branch").textContent =
-      snapshot.branch || (project ? "本地文件夹" : "本地工作区");
     renderTree(el("tree"), {
       paths,
       changes: snapshot.changes,
       current: doc.path,
       defaultOpen: scope === "changes",
       toggled: workspace.toggled[scope],
+      selection:
+        scope === "changes" && project?.git
+          ? {
+              has: workspace.selection.has,
+              set: (paths, included) => {
+                workspace.selection.set(paths, included);
+                this.tree();
+              },
+            }
+          : undefined,
+      locked: !!this.operations.running,
       select: this.actions.select,
       toggle: this.actions.toggle,
     });

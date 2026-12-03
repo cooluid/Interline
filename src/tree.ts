@@ -6,6 +6,14 @@ interface Node {
   name: string;
   path: string;
   children?: Map<string, Node>;
+  /** Every file at or below this node. */
+  files: string[];
+}
+
+/** Which files are included in the next commit. */
+export interface Selection {
+  has(path: string): boolean;
+  set(paths: string[], included: boolean): void;
 }
 
 export interface TreeOptions {
@@ -16,6 +24,10 @@ export interface TreeOptions {
   defaultOpen: boolean;
   /** Directories whose open state is the opposite of `defaultOpen`. */
   toggled: Set<string>;
+  /** Shows a checkbox per row when set. */
+  selection?: Selection;
+  /** Shows the checkboxes without letting them change. */
+  locked?: boolean;
   select(path: string): void;
   toggle(path: string): void;
 }
@@ -31,9 +43,11 @@ function build(paths: string[]) {
           name,
           path: parts.slice(0, index + 1).join("/"),
           children: index < parts.length - 1 ? new Map() : undefined,
+          files: [],
         });
-      const children = parent.get(name)!.children;
-      if (children) parent = children;
+      const node = parent.get(name)!;
+      node.files.push(path);
+      if (node.children) parent = node.children;
     });
   }
   return root;
@@ -45,6 +59,21 @@ function fileIcon(name: string): IconName {
   if (ext === "json") return "json";
   if (ext === "css") return "braces";
   return "text";
+}
+
+function checkbox(node: Node, selection: Selection, locked: boolean) {
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.className = "tree-check";
+  // Rows stay the only tab stop; Space on a row toggles its checkbox.
+  box.tabIndex = -1;
+  const included = node.files.filter((path) => selection.has(path)).length;
+  box.checked = included === node.files.length;
+  box.indeterminate = included > 0 && !box.checked;
+  box.disabled = locked;
+  box.setAttribute("aria-label", "提交时包含 " + node.path);
+  box.onchange = () => selection.set(node.files, box.checked);
+  return box;
 }
 
 function row(node: Node, depth: number, open: boolean, options: TreeOptions) {
@@ -85,7 +114,12 @@ function row(node: Node, depth: number, open: boolean, options: TreeOptions) {
   }
   item.onclick = () =>
     node.children ? options.toggle(node.path) : options.select(node.path);
-  return item;
+  if (!options.selection) return item;
+  const wrapper = document.createElement("div");
+  wrapper.className = "tree-item";
+  wrapper.setAttribute("role", "none");
+  wrapper.append(checkbox(node, options.selection, !!options.locked), item);
+  return wrapper;
 }
 
 export function focusPath(
@@ -133,6 +167,9 @@ export function navigateTree(
   const rows = [...container.querySelectorAll<HTMLButtonElement>(".tree-row")];
   const index = rows.indexOf(current);
   const expanded = current.getAttribute("aria-expanded");
+  const check = current.parentElement?.querySelector<HTMLInputElement>(
+    ":scope > .tree-check",
+  );
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     const step = event.key === "ArrowDown" ? 1 : -1;
     const next = rows[Math.max(0, Math.min(rows.length - 1, index + step))];
@@ -144,6 +181,8 @@ export function navigateTree(
     (event.key === "ArrowLeft" && expanded === "true")
   ) {
     current.click();
+  } else if (event.key === " " && check && !check.disabled) {
+    check.click();
   } else {
     return;
   }

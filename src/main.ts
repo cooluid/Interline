@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, confirm } from "@tauri-apps/plugin-dialog";
 import { button, el, iconsInPage } from "./dom";
 import { DocumentSession } from "./document-session";
+import { Operations } from "./operations";
 import { focusPath, navigateTree } from "./tree";
 import { View } from "./view";
 import { Workspace, type Scope } from "./workspace";
@@ -16,6 +17,8 @@ const shortcut = (key: string) => (isMac ? "⌘" : "Ctrl+") + key;
 document.body.classList.toggle("mac", isMac);
 el("open").title = `打开项目 (${shortcut("O")})`;
 el("save").title = `保存 (${shortcut("S")})`;
+el<HTMLTextAreaElement>("commit-message").placeholder =
+  `提交信息（${shortcut("↩")} 提交）`;
 iconsInPage();
 
 const workspace = new Workspace();
@@ -32,7 +35,19 @@ const doc = new DocumentSession(workspace, {
   tree: () => view.tree(),
   queueRefresh,
 });
-const view: View = new View(workspace, doc, {
+const operations = new Operations(workspace, doc, {
+  render: () => view.tree(),
+  refresh,
+  confirm: (message, okLabel) =>
+    confirm(message, {
+      title: "Interline",
+      kind: "warning",
+      okLabel,
+      cancelLabel: "取消",
+    }),
+  trashName: isMac ? "废纸篓" : "回收站",
+});
+const view: View = new View(workspace, doc, operations, {
   select: (path) => run(() => doc.select(path)),
   toggle: (path) => {
     workspace.toggle(path);
@@ -51,11 +66,23 @@ function run(action: () => Promise<unknown>) {
   void action().catch(showError);
 }
 
-async function refresh() {
+async function refresh(dropDraft = false) {
   const result = await workspace.refresh();
   if (!result) return;
   if (result.changed) view.tree();
-  await doc.refresh(() => workspace.isLatest(result.revision));
+  await doc.refresh(() => workspace.isLatest(result.revision), dropDraft);
+}
+
+async function save() {
+  if (!operations.running) await doc.save();
+}
+
+async function commit() {
+  const message = el<HTMLTextAreaElement>("commit-message");
+  if (await operations.commit(message.value)) {
+    message.value = "";
+    view.status();
+  }
 }
 
 // Bursts of file events collapse into one refresh, and at most one runs at a time.
@@ -102,7 +129,7 @@ async function activate(folder: string) {
 
 let choosing = false;
 async function chooseProject() {
-  if (choosing || doc.saving) return;
+  if (choosing || operations.busy) return;
   choosing = true;
   try {
     const folder = await open({
@@ -128,7 +155,27 @@ for (const id of ["open", "welcome-open"])
 button("changes").onclick = () => run(() => setScope("changes"));
 for (const id of ["files", "browse"])
   button(id).onclick = () => run(() => setScope("files"));
-button("save").onclick = () => run(() => doc.save());
+button("save").onclick = () => run(save);
+button("discard").onclick = () => run(() => operations.discard());
+button("pull").onclick = () => run(() => operations.pull());
+button("push").onclick = () => run(() => operations.push());
+button("cancel-operation").onclick = () => run(() => operations.cancel());
+el("commit-panel").onsubmit = (event) => {
+  event.preventDefault();
+  run(commit);
+};
+el("commit-message").oninput = () => view.status();
+el("commit-message").onkeydown = (event) => {
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    run(commit);
+  }
+};
+el<HTMLInputElement>("select-all").onchange = (event) => {
+  const included = (event.target as HTMLInputElement).checked;
+  workspace.selection.set(Object.keys(workspace.snapshot.changes), included);
+  view.tree();
+};
 button("reload").onclick = () => run(reload);
 button("diff-mode").onclick = () => doc.show("diff");
 button("edit-mode").onclick = () => doc.show("edit");
@@ -142,7 +189,7 @@ window.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
   if (key === "o" || key === "s") {
     e.preventDefault();
-    run(key === "o" ? chooseProject : () => doc.save());
+    run(key === "o" ? chooseProject : save);
   }
 });
 

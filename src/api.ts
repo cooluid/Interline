@@ -14,6 +14,11 @@ export interface Project {
 }
 export interface Snapshot {
   branch: string | null;
+  /** The tracked remote branch, such as `origin/main`. */
+  upstream: string | null;
+  /** Commits not pushed and not pulled yet, as of the last fetch. */
+  ahead: number;
+  behind: number;
   changes: Record<string, Change>;
 }
 export interface FileData {
@@ -35,7 +40,13 @@ export const changeLabels: Record<ChangeStatus, string> = {
   U: "冲突",
 };
 
-export const emptySnapshot = (): Snapshot => ({ branch: null, changes: {} });
+export const emptySnapshot = (): Snapshot => ({
+  branch: null,
+  upstream: null,
+  ahead: 0,
+  behind: 0,
+  changes: {},
+});
 
 export const api = {
   openProject: (path: string) => invoke<Project>("open_project", { path }),
@@ -45,4 +56,11 @@ export const api = {
     invoke<FileData>("read_document", { root, path, basePath }),
   saveDocument: (root: string, path: string, before: string, after: string) =>
     invoke<void>("save_document", { root, path, before, after }),
+  commitChanges: (root: string, paths: string[], message: string) =>
+    invoke<void>("commit_changes", { root, paths, message }),
+  pushBranch: (root: string) => invoke<void>("push_branch", { root }),
+  pullBranch: (root: string) => invoke<void>("pull_branch", { root }),
+  discardChange: (root: string, path: string) =>
+    invoke<void>("discard_change", { root, path }),
+  cancelOperation: () => invoke<void>("cancel_operation"),
 };
