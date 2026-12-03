@@ -48,6 +48,11 @@ let prompts = 0;
 const calls: { command: string; args: Record<string, unknown> }[] = [];
 const failures = new Map<string, string>();
 const warnings = new Map<string, string>();
+/** Files stored in another encoding: how they read in each encoding that can read them. */
+const encoded = new Map<
+  string,
+  { encoding: string | null; bom: boolean; readings: Record<string, string> }
+>();
 let listTruncated = false;
 let held: { resolve(): void; reject(reason: string): void } | undefined;
 const holds = new Set<string>();
@@ -59,6 +64,19 @@ const fixture = {
   setBranch: (next: Partial<typeof branch>) => void Object.assign(branch, next),
   /** Reports the file list as cut short, as for a very large plain folder. */
   truncateList: () => void (listTruncated = true),
+  /**
+   * Stores a file in `encoding` (null: not recognised), with its text in each encoding
+   * that can read it.
+   */
+  setEncoded: (
+    path: string,
+    encoding: string | null,
+    readings: Record<string, string>,
+    bom = false,
+  ) => {
+    encoded.set(path, { encoding, bom, readings });
+    disk.set(path, (encoding && readings[encoding]) ?? "");
+  },
   /** Adds or replaces a change in the fake repository. */
   setChange: (path: string, change: Change) => void (changes[path] = change),
   /** Reports a file system change the way the Rust watcher does. */
@@ -146,6 +164,24 @@ mockIPC(
       case "list_files":
         return { paths: [...disk.keys()], truncated: listTruncated };
       case "read_document": {
+        const stored = encoded.get(path);
+        if (stored) {
+          const encoding = (input.encoding as string | null) ?? stored.encoding;
+          const text =
+            encoding === null ? undefined : stored.readings[encoding];
+          if (encoding !== null && text === undefined)
+            throw `这个文件不是有效的 ${encoding} 文本，没有改用这个编码打开`;
+          return {
+            text: text ?? null,
+            base: text !== undefined && input.basePath ? text : null,
+            exists: true,
+            binary: text === undefined,
+            tooLarge: false,
+            directory: false,
+            encoding,
+            bom: encoding === stored.encoding && stored.bom,
+          };
+        }
         if (changes[path]?.status === "N")
           return {
             text: null,
@@ -180,13 +216,25 @@ mockIPC(
           exists: true,
           binary: false,
           tooLarge: false,
+          encoding: "UTF-8",
+          bom: false,
         };
       }
-      case "save_document":
+      case "save_document": {
         if (disk.get(path) !== input.before)
           throw "磁盘上的文件已变化。请先复制需要保留的编辑，再重新载入文件。";
         disk.set(path, input.after as string);
+        const target = (input.saveAs ?? input.stored) as {
+          encoding: string;
+          bom: boolean;
+        };
+        if (encoded.has(path))
+          encoded.set(path, {
+            ...target,
+            readings: { [target.encoding]: input.after as string },
+          });
         return null;
+      }
       case "commit_changes":
         return operation(command, () => {
           for (const committed of input.paths as string[])

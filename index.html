@@ -180,6 +180,46 @@
           <footer>
             <span class="status-dot"></span><span id="status">就绪</span
             ><span id="cursor"></span>
+            <span id="encoding-picker" hidden>
+              <span id="encoding-label" aria-hidden="true"></span>
+              <select id="encoding" aria-label="文件编码">
+                <option id="encoding-current" value="" hidden selected></option>
+                <optgroup id="encoding-reopen" label="以其他编码重新打开">
+                  <option value="reopen:UTF-8">UTF-8</option>
+                  <option value="reopen:GBK">GBK（简体中文）</option>
+                  <option value="reopen:gb18030">GB18030（简体中文）</option>
+                  <option value="reopen:Big5">Big5（繁体中文）</option>
+                  <option value="reopen:Shift_JIS">Shift_JIS（日文）</option>
+                  <option value="reopen:EUC-JP">EUC-JP（日文）</option>
+                  <option value="reopen:EUC-KR">EUC-KR（韩文）</option>
+                  <option value="reopen:windows-1252">
+                    Windows-1252（西欧）
+                  </option>
+                  <option value="reopen:windows-1251">
+                    Windows-1251（西里尔）
+                  </option>
+                  <option value="reopen:UTF-16LE">UTF-16 LE</option>
+                  <option value="reopen:UTF-16BE">UTF-16 BE</option>
+                </optgroup>
+                <optgroup id="encoding-convert" label="转换为其他编码并保存">
+                  <option value="save:UTF-8">UTF-8</option>
+                  <option value="save:GBK">GBK（简体中文）</option>
+                  <option value="save:gb18030">GB18030（简体中文）</option>
+                  <option value="save:Big5">Big5（繁体中文）</option>
+                  <option value="save:Shift_JIS">Shift_JIS（日文）</option>
+                  <option value="save:EUC-JP">EUC-JP（日文）</option>
+                  <option value="save:EUC-KR">EUC-KR（韩文）</option>
+                  <option value="save:windows-1252">
+                    Windows-1252（西欧）
+                  </option>
+                  <option value="save:windows-1251">
+                    Windows-1251（西里尔）
+                  </option>
+                  <option value="save:UTF-16LE">UTF-16 LE</option>
+                  <option value="save:UTF-16BE">UTF-16 BE</option>
+                </optgroup>
+              </select>
+            </span>
           </footer>
         </main>
       </div>

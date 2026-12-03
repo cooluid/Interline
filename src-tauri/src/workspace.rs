@@ -1,5 +1,5 @@
-use crate::search_path;
-use serde::Serialize;
+use crate::{search_path, text};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
@@ -105,6 +105,17 @@ pub struct Document {
     pub too_large: bool,
     /// The path is a folder, such as a submodule or a nested repository.
     pub directory: bool,
+    /// The work tree copy's encoding, as `encoding_rs` names it, when it was read as text.
+    pub encoding: Option<String>,
+    /// Whether the work tree copy starts with a byte order mark, which `text` leaves out.
+    pub bom: bool,
+}
+
+/// How a file's text is stored on disk.
+#[derive(Deserialize, Debug, Clone)]
+pub struct Stored {
+    pub encoding: String,
+    pub bom: bool,
 }
 
 pub struct Project {
@@ -480,14 +491,6 @@ pub fn local_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
     Ok(full)
 }
 
-fn decode(bytes: Vec<u8>) -> Option<String> {
-    if bytes.contains(&0) {
-        None
-    } else {
-        String::from_utf8(bytes).ok()
-    }
-}
-
 enum Contents {
     Missing,
     Directory,
@@ -532,8 +535,16 @@ fn read_head(root: &Path, path: &str) -> Result<Contents, String> {
     )?))
 }
 
-pub fn document(root: &Path, path: &str, base_path: Option<&str>) -> Result<Document, String> {
+/// Reads a file and its committed copy. `encoding` names the encoding to read them in;
+/// without it, the encoding is recognised.
+pub fn document(
+    root: &Path,
+    path: &str,
+    base_path: Option<&str>,
+    encoding: Option<&str>,
+) -> Result<Document, String> {
     let target = local_path(root, path)?;
+    let chosen = encoding.map(text::named).transpose()?;
     let mut doc = Document {
         text: None,
         base: None,
@@ -541,15 +552,31 @@ pub fn document(root: &Path, path: &str, base_path: Option<&str>) -> Result<Docu
         binary: false,
         too_large: false,
         directory: false,
+        encoding: None,
+        bom: false,
     };
+    let mut found = None;
     match read_work_tree(&target)? {
         Contents::Missing => doc.exists = false,
         Contents::Directory => doc.directory = true,
         Contents::TooLarge => doc.too_large = true,
-        Contents::Bytes(bytes) => {
-            doc.text = decode(bytes);
-            doc.binary = doc.text.is_none();
-        }
+        Contents::Bytes(bytes) => match text::decode(&bytes, chosen, None) {
+            Some(decoded) => {
+                found = Some(decoded.encoding);
+                doc.encoding = Some(decoded.encoding.name().to_owned());
+                doc.bom = decoded.bom;
+                doc.text = Some(decoded.text);
+            }
+            None => match chosen {
+                Some(encoding) => {
+                    return Err(format!(
+                        "这个文件不是有效的 {} 文本，没有改用这个编码打开",
+                        encoding.name()
+                    ))
+                }
+                None => doc.binary = true,
+            },
+        },
     }
     // A submodule's or nested repository's own contents are not shown.
     if doc.directory {
@@ -561,8 +588,12 @@ pub fn document(root: &Path, path: &str, base_path: Option<&str>) -> Result<Docu
             Contents::Missing | Contents::Directory => {}
             Contents::TooLarge => doc.too_large = true,
             Contents::Bytes(bytes) => {
-                doc.base = decode(bytes);
-                doc.binary |= doc.base.is_none();
+                // The committed copy usually has the work tree copy's encoding.
+                let decoded = chosen
+                    .and_then(|encoding| text::decode(&bytes, Some(encoding), None))
+                    .or_else(|| text::decode(&bytes, None, found));
+                doc.binary |= decoded.is_none();
+                doc.base = decoded.map(|decoded| decoded.text);
             }
         }
     }
@@ -573,16 +604,36 @@ pub fn document(root: &Path, path: &str, base_path: Option<&str>) -> Result<Docu
     Ok(doc)
 }
 
-pub fn save(root: &Path, path: &str, before: &str, after: &str) -> Result<(), String> {
+/// Writes `after` over a file that must still hold `before`, as it was read (`stored`).
+/// `save_as` changes how the file is stored; without it the file keeps its encoding.
+pub fn save(
+    root: &Path,
+    path: &str,
+    before: &str,
+    after: &str,
+    stored: &Stored,
+    save_as: Option<&Stored>,
+) -> Result<(), String> {
     let target = local_path(root, path)?;
     let failed = io_error("无法保存文件");
-    if fs::read(&target).map_err(&failed)? != before.as_bytes() {
+    let read_as = text::named(&stored.encoding)?;
+    let write = save_as.unwrap_or(stored);
+    let write_as = text::named(&write.encoding)?;
+    // Compare bytes, not text: the file on disk must be exactly what was loaded.
+    let loaded = text::encode(before, read_as, stored.bom).ok();
+    if loaded.as_deref() != Some(fs::read(&target).map_err(&failed)?.as_slice()) {
         return Err("磁盘上的文件已变化。请先复制需要保留的编辑，再重新载入文件。".into());
     }
+    let bytes = text::encode(after, write_as, write.bom).map_err(|character| {
+        format!(
+            "“{character}”无法用 {} 编码保存。可以删掉这个字符，或在状态栏的编码菜单里把文件转成 UTF-8。",
+            write_as.name()
+        )
+    })?;
     let permissions = fs::metadata(&target).map_err(&failed)?.permissions();
     let parent = target.parent().ok_or("文件路径无效")?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(&failed)?;
-    temp.write_all(after.as_bytes()).map_err(&failed)?;
+    temp.write_all(&bytes).map_err(&failed)?;
     temp.as_file()
         .set_permissions(permissions)
         .map_err(&failed)?;
@@ -689,7 +740,7 @@ mod tests {
         let mut listed = files(&root, true).unwrap().paths;
         listed.sort();
         assert_eq!(listed, ["a.txt", "inner"]);
-        let doc = document(&root, "inner", Some("inner")).unwrap();
+        let doc = document(&root, "inner", Some("inner"), None).unwrap();
         assert!(doc.directory && doc.exists && doc.text.is_none() && doc.base.is_none());
     }
 
@@ -777,11 +828,114 @@ mod tests {
         assert!(local_path(&root, "link/secret.txt").is_err());
     }
 
+    fn temp_root() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        (dir, root)
+    }
+
+    fn utf8() -> Stored {
+        Stored {
+            encoding: "UTF-8".into(),
+            bom: false,
+        }
+    }
+
     #[test]
     fn detects_binary_content() {
-        assert_eq!(decode(b"plain".to_vec()).as_deref(), Some("plain"));
-        assert_eq!(decode(b"nul\0byte".to_vec()), None);
-        assert_eq!(decode(vec![0xff, 0xfe]), None);
+        let (_dir, root) = temp_root();
+        fs::write(root.join("data.bin"), b"PNG\0\x01\x02").unwrap();
+        let doc = document(&root, "data.bin", None, None).unwrap();
+        assert!(doc.binary && doc.text.is_none() && doc.encoding.is_none());
+    }
+
+    const GBK_TEXT: &str = "这是一段简体中文说明，用来检查编码识别。\n";
+
+    #[test]
+    fn reads_and_saves_files_in_their_own_encoding() {
+        let (_dir, root) = temp_root();
+        let file = root.join("legacy.txt");
+        let gbk = Stored {
+            encoding: "GBK".into(),
+            bom: false,
+        };
+        fs::write(&file, encoding_rs::GBK.encode(GBK_TEXT).0).unwrap();
+        let doc = document(&root, "legacy.txt", None, None).unwrap();
+        assert_eq!(doc.text.as_deref(), Some(GBK_TEXT));
+        assert_eq!((doc.encoding.as_deref(), doc.bom), (Some("GBK"), false));
+
+        let edited = GBK_TEXT.replace("说明", "注释");
+        save(&root, "legacy.txt", GBK_TEXT, &edited, &gbk, None).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), encoding_rs::GBK.encode(&edited).0);
+
+        // A character GBK cannot hold is refused, and the file stays as it was.
+        let error = save(&root, "legacy.txt", &edited, "表情 😀", &gbk, None).unwrap_err();
+        assert!(error.contains("😀") && error.contains("GBK"), "{error}");
+        assert_eq!(fs::read(&file).unwrap(), encoding_rs::GBK.encode(&edited).0);
+
+        // Converting writes the same text as UTF-8.
+        save(&root, "legacy.txt", &edited, &edited, &gbk, Some(&utf8())).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    }
+
+    #[test]
+    fn keeps_byte_order_marks_when_saving() {
+        let (_dir, root) = temp_root();
+        let file = root.join("marked.txt");
+        let mut bytes = vec![0xFF, 0xFE];
+        bytes.extend("a\n中".encode_utf16().flat_map(u16::to_le_bytes));
+        fs::write(&file, &bytes).unwrap();
+        let doc = document(&root, "marked.txt", None, None).unwrap();
+        assert_eq!(doc.text.as_deref(), Some("a\n中"));
+        assert_eq!((doc.encoding.as_deref(), doc.bom), (Some("UTF-16LE"), true));
+        let stored = Stored {
+            encoding: "UTF-16LE".into(),
+            bom: true,
+        };
+        save(&root, "marked.txt", "a\n中", "b\n中", &stored, None).unwrap();
+        let mut expected = vec![0xFF, 0xFE];
+        expected.extend("b\n中".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(fs::read(&file).unwrap(), expected);
+    }
+
+    #[test]
+    fn reopens_with_a_chosen_encoding() {
+        let (_dir, root) = temp_root();
+        let unmarked: Vec<u8> = "plain".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        fs::write(root.join("wide.txt"), unmarked).unwrap();
+        assert!(document(&root, "wide.txt", None, None).unwrap().binary);
+        let doc = document(&root, "wide.txt", None, Some("UTF-16LE")).unwrap();
+        assert_eq!(doc.text.as_deref(), Some("plain"));
+        fs::write(root.join("legacy.txt"), encoding_rs::GBK.encode(GBK_TEXT).0).unwrap();
+        let error = document(&root, "legacy.txt", None, Some("UTF-8")).unwrap_err();
+        assert!(error.contains("UTF-8"), "{error}");
+        assert!(document(&root, "legacy.txt", None, Some("nonsense")).is_err());
+    }
+
+    #[test]
+    fn reads_the_committed_copy_in_the_same_encoding() {
+        let (_dir, root) = temp_root();
+        let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "git {args:?}");
+        run(&["init", "-q"]);
+        // Short enough that guessing alone could go wrong.
+        fs::write(root.join("note.txt"), encoding_rs::GBK.encode("中文\n").0).unwrap();
+        run(&["add", "note.txt"]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "gbk",
+        ]);
+        fs::write(root.join("note.txt"), encoding_rs::GBK.encode(GBK_TEXT).0).unwrap();
+        let doc = document(&root, "note.txt", Some("note.txt"), None).unwrap();
+        assert_eq!(doc.encoding.as_deref(), Some("GBK"));
+        assert_eq!(doc.base.as_deref(), Some("中文\n"));
+        assert!(!doc.binary);
     }
 
     #[test]
@@ -789,10 +943,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(dir.path()).unwrap();
         fs::write(root.join("a.txt"), "hello\r\n").unwrap();
-        let doc = document(&root, "a.txt", None).unwrap();
+        let doc = document(&root, "a.txt", None, None).unwrap();
         assert_eq!(doc.text.as_deref(), Some("hello\r\n"));
         assert!(doc.exists && !doc.binary && !doc.too_large);
-        let missing = document(&root, "missing.txt", None).unwrap();
+        let missing = document(&root, "missing.txt", None, None).unwrap();
         assert!(!missing.exists && missing.text.is_none());
     }
 
@@ -802,7 +956,7 @@ mod tests {
         let root = fs::canonicalize(dir.path()).unwrap();
         let file = fs::File::create(root.join("huge.log")).unwrap();
         file.set_len(MAX_TEXT_BYTES + 1).unwrap();
-        let doc = document(&root, "huge.log", None).unwrap();
+        let doc = document(&root, "huge.log", None, None).unwrap();
         assert!(doc.exists && doc.too_large && !doc.binary);
         assert!(doc.text.is_none());
     }
@@ -813,9 +967,9 @@ mod tests {
         let root = fs::canonicalize(dir.path()).unwrap();
         let file = root.join("a.txt");
         fs::write(&file, "one").unwrap();
-        save(&root, "a.txt", "one", "two").unwrap();
+        save(&root, "a.txt", "one", "two", &utf8(), None).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "two");
-        assert!(save(&root, "a.txt", "one", "three").is_err());
+        assert!(save(&root, "a.txt", "one", "three", &utf8(), None).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "two");
     }
 
@@ -828,7 +982,15 @@ mod tests {
         let file = root.join("run.sh");
         fs::write(&file, "#!/bin/sh\n").unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-        save(&root, "run.sh", "#!/bin/sh\n", "#!/bin/sh\necho hi\n").unwrap();
+        save(
+            &root,
+            "run.sh",
+            "#!/bin/sh\n",
+            "#!/bin/sh\necho hi\n",
+            &utf8(),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             fs::metadata(&file).unwrap().permissions().mode() & 0o777,
             0o755

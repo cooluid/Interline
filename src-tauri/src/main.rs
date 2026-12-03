@@ -2,6 +2,7 @@
 mod model;
 mod repository;
 mod search_path;
+mod text;
 mod watch;
 mod workspace;
 
@@ -141,10 +142,12 @@ async fn read_document(
     root: String,
     path: String,
     base_path: Option<String>,
+    encoding: Option<String>,
     state: State<'_, Session>,
 ) -> Result<workspace::Document, String> {
     let (dir, _) = state.current(&root)?;
-    blocking(move || workspace::document(&dir, &path, base_path.as_deref())).await
+    blocking(move || workspace::document(&dir, &path, base_path.as_deref(), encoding.as_deref()))
+        .await
 }
 
 #[tauri::command]
@@ -153,10 +156,12 @@ async fn save_document(
     path: String,
     before: String,
     after: String,
+    stored: workspace::Stored,
+    save_as: Option<workspace::Stored>,
     state: State<'_, Session>,
 ) -> Result<(), String> {
     let (dir, _) = state.current(&root)?;
-    blocking(move || workspace::save(&dir, &path, &before, &after)).await
+    blocking(move || workspace::save(&dir, &path, &before, &after, &stored, save_as.as_ref())).await
 }
 
 /// Returns a warning when the commit was made but something after it failed.

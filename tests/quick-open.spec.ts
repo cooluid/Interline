@@ -18,7 +18,8 @@ test.beforeEach(async ({ page }) => {
 
 const field = (page: Page) =>
   page.getByRole("combobox", { name: "按文件名查找" });
-const options = (page: Page) => page.getByRole("option");
+const options = (page: Page) =>
+  page.getByRole("listbox", { name: "匹配的文件" }).getByRole("option");
 
 async function quickOpen(page: Page) {
   await page.keyboard.press((await modifier(page)) + "+p");

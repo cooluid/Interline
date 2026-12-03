@@ -898,6 +898,34 @@ footer {
   margin-left: auto;
   white-space: pre;
 }
+/* The label sizes the control; a transparent native select on top does the choosing. */
+#encoding-picker {
+  position: relative;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+#encoding-picker:hover:not(:has(:disabled)),
+#encoding-picker:focus-within {
+  color: var(--ink);
+  background: var(--surface);
+}
+#encoding-picker:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+#encoding {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  font: inherit;
+  opacity: 0;
+  cursor: pointer;
+}
+#encoding:disabled {
+  cursor: default;
+}
 #editor {
   --change-marker-width: 3px;
   flex: 1;

@@ -37,6 +37,12 @@ function statusText(
   return "就绪";
 }
 
+/** How the status bar names an encoding, as VS Code does. */
+function encodingName(encoding: string, bom: boolean) {
+  const name = encoding.replace(/^UTF-16(LE|BE)$/, "UTF-16 $1");
+  return encoding === "UTF-8" && bom ? "UTF-8 BOM" : name;
+}
+
 function fileNote(workspace: Workspace, doc: DocumentSession) {
   if (workspace.change(doc.path)?.status === "N")
     return "这是另一个 Git 仓库，不会随当前项目提交。需要时请在终端把它加为子模块，或在它自己的仓库里提交。";
@@ -44,7 +50,8 @@ function fileNote(workspace: Workspace, doc: DocumentSession) {
     return "这是一个文件夹（例如子模块），没有可显示的文本。";
   if (doc.file?.tooLarge)
     return `文件超过 ${TEXT_LIMIT_MB} MB，为避免卡顿不在此显示。`;
-  if (doc.file?.binary) return "此文件为二进制或非 UTF-8 编码，无法显示文本。";
+  if (doc.file?.binary)
+    return "此文件是二进制文件，或无法识别它的编码。如果它是文本，可以在右下角的编码菜单里换一种编码打开。";
   return "";
 }
 
@@ -181,6 +188,22 @@ export class View {
       button(mode + "-mode").classList.toggle("active", active);
       button(mode + "-mode").setAttribute("aria-pressed", String(active));
     }
+
+    const encoding = el<HTMLSelectElement>("encoding");
+    const picker = el("encoding-picker");
+    picker.hidden = !file || !file.exists || file.tooLarge || file.directory;
+    encoding.value = "";
+    encoding.disabled = doc.loading || doc.saving || !!operations.running;
+    const encodingText = file?.encoding
+      ? encodingName(file.encoding, file.bom)
+      : "编码未知";
+    el("encoding-current").textContent = encodingText;
+    el("encoding-label").textContent = encodingText;
+    picker.title = file?.encoding
+      ? "文件编码。可以换一种编码重新打开，或转换编码后保存"
+      : "无法识别编码。可以换一种编码重新打开";
+    el<HTMLOptGroupElement>("encoding-convert").disabled =
+      !editor || !file?.encoding || doc.conflicted;
 
     if (editor && doc.path) {
       const { line, column, selections } = editor.cursor;

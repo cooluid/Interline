@@ -31,6 +31,15 @@ export interface FileData {
   tooLarge: boolean;
   /** A folder, such as a submodule or a nested repository. */
   directory: boolean;
+  /** The file's encoding as `encoding_rs` names it, such as "UTF-8" or "GBK"; null if not text. */
+  encoding: string | null;
+  /** Whether the file starts with a byte order mark, which `text` leaves out. */
+  bom: boolean;
+}
+/** How a file's text is stored on disk. */
+export interface Stored {
+  encoding: string;
+  bom: boolean;
 }
 
 /** Matches `MAX_TEXT_BYTES` in `src-tauri/src/workspace.rs`. */
@@ -78,10 +87,30 @@ export const api = {
   openProject: (path: string) => invoke<Project>("open_project", { path }),
   readChanges: (root: string) => invoke<Snapshot>("read_changes", { root }),
   listFiles: (root: string) => invoke<FileListing>("list_files", { root }),
-  readDocument: (root: string, path: string, basePath: string | null) =>
-    invoke<FileData>("read_document", { root, path, basePath }),
-  saveDocument: (root: string, path: string, before: string, after: string) =>
-    invoke<void>("save_document", { root, path, before, after }),
+  /** `encoding` reads the file in that encoding instead of recognising it. */
+  readDocument: (
+    root: string,
+    path: string,
+    basePath: string | null,
+    encoding: string | null,
+  ) => invoke<FileData>("read_document", { root, path, basePath, encoding }),
+  /** Writes `after` over a file that still holds `before`; `saveAs` changes its encoding. */
+  saveDocument: (
+    root: string,
+    path: string,
+    before: string,
+    after: string,
+    stored: Stored,
+    saveAs: Stored | null = null,
+  ) =>
+    invoke<void>("save_document", {
+      root,
+      path,
+      before,
+      after,
+      stored,
+      saveAs,
+    }),
   /** Resolves to a warning when the commit was made but something after it failed. */
   commitChanges: (root: string, paths: string[], message: string) =>
     invoke<string | null>("commit_changes", { root, paths, message }),

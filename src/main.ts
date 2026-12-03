@@ -37,6 +37,7 @@ const doc = new DocumentSession(workspace, {
   status: () => view.status(),
   tree: () => view.tree(),
   queueRefresh,
+  opened: (path) => quickOpen.remember(path),
 });
 const operations = new Operations(workspace, doc, {
   render: () => view.tree(),
@@ -56,10 +57,7 @@ const assistant = new CommitAssistant(workspace, operations, () =>
 );
 const view: View = new View(workspace, doc, operations, {
   renderAssistant: () => assistant.render(),
-  select: (path) =>
-    run(async () => {
-      if (await doc.select(path)) quickOpen.remember(path);
-    }),
+  select: (path) => run(() => doc.select(path)),
   toggle: (path) => {
     workspace.toggle(path);
     view.tree();
@@ -78,7 +76,6 @@ const quickOpen = new QuickOpen({
 /** Opens a file found by name, then shows it in the file tree and puts the cursor in it. */
 async function openFromQuickOpen(path: string) {
   if (!(await doc.select(path))) return;
-  quickOpen.remember(path);
   // Another file may have been opened while this one loaded.
   if (doc.path !== path) return;
   if (workspace.paths.includes(path)) workspace.reveal(path);
@@ -217,6 +214,13 @@ el<HTMLInputElement>("select-all").onchange = (event) => {
   view.tree();
 };
 button("reload").onclick = () => run(reload);
+el<HTMLSelectElement>("encoding").onchange = (event) => {
+  const select = event.target as HTMLSelectElement;
+  const [action, encoding] = select.value.split(":");
+  select.value = "";
+  if (action === "reopen") run(() => doc.reopen(encoding));
+  else if (action === "save") run(() => doc.convert(encoding));
+};
 button("diff-mode").onclick = () => doc.show("diff");
 button("edit-mode").onclick = () => doc.show("edit");
 

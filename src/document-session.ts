@@ -1,4 +1,4 @@
-import { api, type FileData } from "./api";
+import { api, type FileData, type Stored } from "./api";
 import { DocumentEditor, type DocumentMode } from "./document-editor";
 import { fileExtensions } from "./editor";
 import type { Workspace } from "./workspace";
@@ -11,6 +11,8 @@ export interface DocumentHost {
   /** Updates everything, including the file tree. */
   tree(): void;
   queueRefresh(): void;
+  /** A file just became the open one. */
+  opened(path: string): void;
 }
 
 /** The file shown in the main area: its disk snapshot, editor and save state. */
@@ -22,6 +24,8 @@ export class DocumentSession {
   conflicted = false;
   loading = false;
   saving = false;
+  /** The encoding the user picked for this file; unset means it is recognised. */
+  private encoding: string | null = null;
   // Bumped to make in-flight reads for an earlier file or mount ignore their result.
   private loadId = 0;
   private mountId = 0;
@@ -57,18 +61,19 @@ export class DocumentSession {
     this.unmount();
     this.path = "";
     this.file = undefined;
+    this.encoding = null;
     this.conflicted = false;
     this.loading = false;
   }
 
-  private read(path: string) {
+  private read(path: string, encoding = this.encoding) {
     const project = this.workspace.project!;
     const change = this.workspace.change(path);
     const basePath =
       project.git && change?.status !== "A" && change?.status !== "N"
         ? change?.oldPath || path
         : null;
-    return api.readDocument(project.root, path, basePath);
+    return api.readDocument(project.root, path, basePath, encoding);
   }
 
   /**
@@ -83,10 +88,12 @@ export class DocumentSession {
     this.loading = true;
     this.host.status();
     try {
-      const data = await this.read(path);
+      const data = await this.read(path, null);
       if (id !== this.loadId || this.workspace.root !== root) return false;
       this.path = path;
       this.file = data;
+      this.encoding = null;
+      this.host.opened(path);
       this.conflicted = false;
       const reviewing =
         this.workspace.scope === "changes" && this.workspace.change(path);
@@ -191,8 +198,57 @@ export class DocumentSession {
     this.saving = true;
     this.host.status();
     try {
-      await api.saveDocument(project.root, this.path, target.text ?? "", text);
+      await api.saveDocument(
+        project.root,
+        this.path,
+        target.text ?? "",
+        text,
+        stored(target),
+      );
       target.text = text;
+    } finally {
+      this.saving = false;
+      this.host.status();
+      this.host.queueRefresh();
+    }
+  }
+
+  /**
+   * Reads the file again in `encoding`, dropping the draft after confirmation. Fails, and
+   * leaves the file as it is, when the file is not valid text in that encoding.
+   */
+  async reopen(encoding: string) {
+    const id = this.loadId;
+    const path = this.path;
+    if (!path || this.saving || !(await this.canLeave())) return;
+    const data = await this.read(path, encoding);
+    if (id !== this.loadId || path !== this.path) return;
+    this.encoding = encoding;
+    await this.acceptDisk(data);
+  }
+
+  /** Saves the current text, draft included, in another encoding. */
+  async convert(encoding: string) {
+    const { project } = this.workspace;
+    const { editor, file } = this;
+    if (!project || !editor || !file?.encoding) return;
+    if (this.saving || this.conflicted) return;
+    const target: Stored = { encoding, bom: encoding.startsWith("UTF-16") };
+    const text = editor.text;
+    this.saving = true;
+    this.host.status();
+    try {
+      await api.saveDocument(
+        project.root,
+        this.path,
+        file.text ?? "",
+        text,
+        stored(file),
+        target,
+      );
+      Object.assign(file, { text, ...target });
+      // Read it back the same way: a short file may not be recognised as what it now is.
+      this.encoding = encoding;
     } finally {
       this.saving = false;
       this.host.status();
@@ -217,4 +273,9 @@ export class DocumentSession {
     this.editor.focus();
     this.host.status();
   }
+}
+
+/** How a file that was read as text is stored. */
+function stored(file: FileData): Stored {
+  return { encoding: file.encoding ?? "UTF-8", bom: file.bom };
 }
