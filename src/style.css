@@ -8,6 +8,7 @@
   font-display: swap;
 }
 :root {
+  --sidebar-width: clamp(213px, 24vw, 280px);
   --bg: #fbfaf7;
   --surface: #f5f3ee;
   --rail: #f1efe8;
@@ -69,8 +70,6 @@ button,
 aside,
 header,
 footer,
-.doc-heading,
-.file-tools,
 .empty,
 .tree-area {
   user-select: none;
@@ -89,16 +88,32 @@ svg {
   overflow: hidden;
 }
 #topbar {
-  flex: 0 0 50px;
-  display: flex;
-  align-items: center;
-  padding: 0 18px;
-  gap: 16px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  grid-template-rows: 1fr;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
-.mac #topbar {
-  padding-left: 86px;
+.titlebar-sidebar,
+.document-bar {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.titlebar-sidebar {
+  justify-content: space-between;
+  padding: 0 12px 0 18px;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+}
+.mac .titlebar-sidebar {
+  padding-left: 84px;
+}
+.document-bar {
+  gap: 16px;
+  padding: 0 14px 0 20px;
 }
 .brand {
   display: flex;
@@ -135,49 +150,32 @@ svg {
   transform: translateX(4px);
   background: var(--accent);
 }
-.header-project {
-  font-size: 12px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-  align-self: stretch;
-  display: flex;
-  align-items: center;
-}
-.header-project:not(:empty)::before {
-  content: "/";
-  margin: 0 13px 0 0;
-  opacity: 0.5;
-}
-.header-open,
 .quiet,
-.save {
+.icon-button {
   color: var(--soft);
-  font-size: 12px;
-  padding: 5px 9px;
   border-radius: 6px;
 }
-.header-open:hover,
+.quiet {
+  font-size: 12px;
+  padding: 5px 9px;
+}
+.icon-button {
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
 .quiet:hover,
-.save:hover:not(:disabled) {
+.icon-button:hover:not(:disabled) {
   background: var(--rail);
 }
-kbd {
-  font-family: inherit;
-  font-size: 10px;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  padding: 1px 4px;
-  border-radius: 4px;
-  line-height: 14px;
+.titlebar-sidebar .icon-button:hover {
+  background: var(--line);
 }
 #workspace {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: clamp(213px, 24vw, 280px) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
 }
 aside {
   background: var(--rail);
@@ -470,81 +468,104 @@ main {
   min-height: 0;
   overflow: hidden;
 }
-.doc-heading {
-  padding: 19px 24px 12px;
+#file-location {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  gap: 7px;
+  min-width: 0;
+  white-space: nowrap;
+}
+#file-location > * {
+  pointer-events: none;
+}
+#crumb,
+#filename {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #crumb {
-  font-size: 11px;
-  letter-spacing: 0.3px;
+  max-width: 38%;
+  color: var(--soft);
+  font-size: 12px;
+  flex-shrink: 3;
+}
+.path-divider {
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 12px;
 }
-.file-heading {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 5px;
+#crumb:empty,
+#crumb:empty + .path-divider {
+  display: none;
 }
-.file-heading h2 {
-  font-size: 23px;
-  letter-spacing: -0.8px;
-  line-height: 1.3;
+#filename {
   margin: 0;
-  font-weight: 580;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.25px;
 }
 #change-label {
+  flex: none;
   font-size: 10px;
-  white-space: nowrap;
-  padding: 1px 6px;
+  padding: 1px 5px;
   border-radius: 4px;
 }
-.file-tools {
+#file-tools {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 0 19px 0 22px;
-  border-bottom: 1px solid var(--line);
-  min-height: 37px;
+  flex: none;
+  margin-left: auto;
+  gap: 10px;
 }
 .modes {
-  align-self: stretch;
   display: flex;
-  gap: 18px;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
 }
 .modes button {
+  height: 25px;
+  padding: 0 8px;
   gap: 5px;
+  border-radius: 4px;
+  color: var(--soft);
   font-size: 12px;
-  color: var(--muted);
-  position: relative;
+  white-space: nowrap;
 }
-.modes svg,
-.save svg {
+.modes svg {
   width: 14px;
   height: 14px;
 }
 .modes .active {
   color: var(--ink);
+  background: var(--bg);
+  box-shadow: 0 1px 3px #20241c22;
 }
-.modes .active::after {
-  content: "";
-  position: absolute;
-  bottom: -1px;
-  height: 2px;
-  left: 0;
-  right: 0;
-  background: var(--accent);
-}
-.save:disabled {
+#save:disabled {
   opacity: 0.45;
 }
-.save:not(:disabled) {
+#save:not(:disabled) {
   color: var(--accent);
   background: var(--accent-bg);
+}
+@media (max-width: 800px) {
+  .document-bar {
+    gap: 10px;
+    padding-inline: 12px;
+  }
+  #file-tools {
+    gap: 5px;
+  }
+  .modes button {
+    width: 30px;
+    padding: 0;
+  }
+  .modes button span {
+    display: none;
+  }
 }
 footer {
   justify-content: flex-start;

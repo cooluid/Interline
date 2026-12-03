@@ -41,7 +41,7 @@ let refreshTimer: number | undefined;
 const folded = { changes: new Set<string>(), files: new Set<string>() };
 const isMac = navigator.platform.includes("Mac");
 document.body.classList.toggle("mac", isMac);
-el("open-key").textContent = isMac ? "⌘ O" : "Ctrl O";
+el("open").title = isMac ? "打开项目 (⌘O)" : "打开项目 (Ctrl+O)";
 iconsInPage();
 
 function button(id: string) {
@@ -63,6 +63,7 @@ el("error").querySelector("button")!.onclick = () => {
 };
 function status() {
   const change = snapshot.changes[path];
+  el("file-tools").hidden = !editor;
   button("save").disabled = !dirty() || saving || conflicted;
   el("save").title = isMac ? "保存 (⌘S)" : "保存 (Ctrl+S)";
   el("status").textContent = loading
@@ -140,6 +141,7 @@ function tree() {
   el("welcome").hidden = !!project;
   el("no-file").hidden = !project || !!path;
   el("document").hidden = !path;
+  el("file-location").hidden = !path;
   const clean = scope === "changes" && !paths.length;
   el("empty-title").textContent = clean ? "工作区干净" : "选择一个文件";
   el("empty-detail").textContent = clean
@@ -160,10 +162,8 @@ async function mountEditor(mode: DocumentMode) {
   const id = mountId;
   const data = file;
   el("filename").textContent = path.split("/").pop() ?? "";
-  el("crumb").textContent = [
-    project?.name,
-    ...path.split("/").slice(0, -1),
-  ].join("  /  ");
+  el("crumb").textContent = path.split("/").slice(0, -1).join(" / ");
+  el("file-location").title = path;
   const note = data?.binary
     ? "此文件为二进制或非 UTF-8 编码，无法显示文本。"
     : "";
@@ -340,7 +340,6 @@ async function activate(folder: string) {
   folded.changes.clear();
   scope = next.git ? "changes" : "files";
   el("project-name").textContent = next.name;
-  el("header-project").textContent = next.name;
   el("error").hidden = true;
   tree();
   localStorage.setItem("interline.project", next.root);
