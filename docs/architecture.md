@@ -16,6 +16,7 @@
 | `src/document-session.ts`（`DocumentSession`） | 当前文件路径、最近读到的磁盘快照，以及打开、刷新、保存、重新载入和冲突判断的顺序。                                       |
 | `src/document-editor.ts`（`DocumentEditor`）   | 当前文件的 CodeMirror 编辑状态、撤销栈和视图切换。编辑页与对照页各自保留选区和滚动位置，共用一个可见编辑器。             |
 | `src/view.ts`、`src/tree.ts`                   | 把上面的状态写进页面：工具栏、状态栏、文件树和键盘导航。只读状态，不发起读写。                                           |
+| `src/languages.ts`                             | 按文件名找语言（`@codemirror/language-data`，再加上一些常见文件名的别名），懒加载语法支持；文件树图标也按它分类。        |
 | `src/quick-open.ts`、`src/fuzzy.ts`            | ⌘P 快速打开：每次打开时重新读取文件列表，先显示上次的结果；按 VS Code 的方式模糊匹配和排序；记录本项目里最近打开的文件。 |
 | `src/editor.ts`                                | 语言、高亮、编辑和只读对照所需的 CodeMirror 配置；查找替换、与 VS Code 一致的键位、中文界面文字和全局的自动换行设置。    |
 | `src/main.ts`                                  | 组装以上模块，绑定按钮、快捷键、窗口关闭和后台刷新。                                                                     |

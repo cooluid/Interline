@@ -15,6 +15,7 @@ import {
   Braces,
   FileCode,
   FileJson,
+  FileCog,
   ArrowDownToLine,
   ArrowUpFromLine,
   Undo2,
@@ -39,6 +40,7 @@ const icons = {
   braces: Braces,
   script: FileCode,
   json: FileJson,
+  config: FileCog,
   pull: ArrowDownToLine,
   push: ArrowUpFromLine,
   discard: Undo2,
@@ -49,6 +51,7 @@ export type IconName = keyof typeof icons;
 
 export function icon(name: IconName) {
   return createElement(icons[name], {
+    class: "icon-" + name,
     width: "16",
     height: "16",
     "stroke-width": "1.65",

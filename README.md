@@ -23,6 +23,8 @@ npm run tauri build -- --bundles app
 
 用 ⌘O（Windows/Linux 为 Ctrl+O）打开文件夹。Git 项目默认打开改动树，普通文件夹默认打开全部文件。普通文件夹按 Git 的规则列出文件：包括 `.env`、`.github` 这类隐藏文件，遵守 `.gitignore`，不列出 `.git` 等版本库目录；超过 50,000 个文件时只列出前面一部分。改动对照比较工作区和当前提交；切换到「文件内容」后可以编辑文本，并用 ⌘S 或 Ctrl+S 保存。
 
+语法高亮按文件名识别语言，覆盖 CodeMirror 自带的约 150 种语言，包括 Go、Java、C/C++、C#、Kotlin、Swift、PHP、Ruby、Shell、SQL、YAML、TOML、XML、Vue、Dockerfile 等。每种语言在第一次打开相应文件时才加载。Makefile、`.env`、`.gitignore`、`.zshrc`、`*.conf`、`Cargo.lock`、`.jsonc`、`.svelte`、`.mdx` 这类文件按最接近的语言显示，Markdown 里的代码块按代码块标注的语言高亮。
+
 文本编码会自动识别：UTF-8、带 BOM 的 UTF-8 和 UTF-16，以及 GBK、Big5、Shift_JIS、EUC-KR、Windows-1252 等旧编码。识别出的编码显示在状态栏右下角，保存时按原编码写回，BOM 也会保留。如果某个字符原编码装不下（例如在 GBK 文件里输入表情），会拒绝保存并指出是哪个字符。点击状态栏上的编码，可以换一种编码重新打开（识别错了，或者没有 BOM 的 UTF-16 文件被当成二进制时），也可以把文件转换为另一种编码后保存。只有解码后能原样写回的文件才按文本打开，所以保存不会改动没有编辑过的部分。
 
 超过 10 MB 的文件只显示提示，不载入编辑器。找不到 Git 时，仓库按普通文件夹打开并给出提示。macOS 上会依次查找 `PATH`、`/opt/homebrew/bin`、`/usr/local/bin`；只有安装了 Xcode 命令行工具时才使用 `/usr/bin/git`。Git 和它启动的程序（hooks、Git LFS、gpg）使用登录 shell 设置的 `PATH`，与新开的终端窗口一致，因此能找到 Homebrew、nvm、fnm 等安装的工具。

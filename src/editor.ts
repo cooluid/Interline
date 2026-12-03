@@ -41,6 +41,7 @@ import {
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { tags } from "@lezer/highlight";
 import { unifiedMergeView } from "@codemirror/merge";
+import { languageSupport } from "./languages";
 
 /** Chinese text for CodeMirror's own panels, gutters and screen reader messages. */
 const phrases = EditorState.phrases.of({
@@ -140,51 +141,59 @@ export function openSearch(view: EditorView) {
   openSearchPanel(view);
 }
 
+/**
+ * Syntax colours, from the palette in `style.css`. Rules for a tag also cover the tags
+ * derived from it, such as `controlKeyword` from `keyword`.
+ */
 const colors = HighlightStyle.define([
-  { tag: [tags.keyword, tags.modifier], color: "var(--syntax-key)" },
-  { tag: [tags.string, tags.special(tags.string)], color: "var(--syntax-str)" },
-  { tag: [tags.number, tags.bool, tags.null], color: "var(--syntax-num)" },
+  { tag: [tags.keyword, tags.modifier, tags.self], color: "var(--syntax-key)" },
   {
-    tag: [tags.function(tags.variableName), tags.typeName, tags.tagName],
+    tag: [tags.string, tags.special(tags.string), tags.regexp],
+    color: "var(--syntax-str)",
+  },
+  {
+    tag: [
+      tags.number,
+      tags.bool,
+      tags.null,
+      tags.atom,
+      tags.escape,
+      tags.attributeName,
+    ],
+    color: "var(--syntax-num)",
+  },
+  {
+    tag: [
+      tags.function(tags.variableName),
+      tags.function(tags.propertyName),
+      tags.typeName,
+      tags.className,
+      tags.tagName,
+      tags.namespace,
+      tags.macroName,
+      tags.propertyName,
+      tags.labelName,
+    ],
     color: "var(--syntax-fn)",
   },
   {
-    tag: [tags.comment, tags.meta],
+    tag: [tags.comment, tags.meta, tags.annotation, tags.quote],
     color: "var(--muted)",
     fontStyle: "italic",
   },
+  { tag: tags.heading, color: "var(--syntax-key)", fontWeight: "650" },
+  { tag: tags.strong, fontWeight: "650" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strikethrough, textDecoration: "line-through" },
+  {
+    tag: [tags.link, tags.url],
+    color: "var(--syntax-fn)",
+    textDecoration: "underline",
+  },
+  { tag: tags.inserted, color: "var(--green)" },
+  { tag: [tags.deleted, tags.invalid], color: "var(--red)" },
+  { tag: tags.changed, color: "var(--accent)" },
 ]);
-async function language(name: string): Promise<Extension> {
-  const ext = name.toLowerCase().split(".").pop();
-  switch (ext) {
-    case "js":
-    case "ts":
-    case "jsx":
-    case "tsx":
-    case "mjs":
-    case "cjs":
-      return (await import("@codemirror/lang-javascript")).javascript({
-        typescript: ext.startsWith("ts"),
-        jsx: ext.endsWith("x"),
-      });
-    case "rs":
-      return (await import("@codemirror/lang-rust")).rust();
-    case "css":
-      return (await import("@codemirror/lang-css")).css();
-    case "html":
-    case "htm":
-      return (await import("@codemirror/lang-html")).html();
-    case "json":
-      return (await import("@codemirror/lang-json")).json();
-    case "md":
-    case "markdown":
-      return (await import("@codemirror/lang-markdown")).markdown();
-    case "py":
-      return (await import("@codemirror/lang-python")).python();
-    default:
-      return [];
-  }
-}
 
 /** What the editing and the comparison view share, so both keep the same layout and keys. */
 export async function fileExtensions(path: string): Promise<Extension> {
@@ -197,7 +206,7 @@ export async function fileExtensions(path: string): Promise<Extension> {
     highlightSpecialChars({ specialChars }),
     highlightSelectionMatches(),
     syntaxHighlighting(colors),
-    await language(path),
+    await languageSupport(path),
     EditorState.tabSize.of(4),
     // Multiple cursors as in VS Code: Alt+click adds one, Shift+Alt+drag selects a column.
     EditorState.allowMultipleSelections.of(true),

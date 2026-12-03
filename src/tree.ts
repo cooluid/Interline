@@ -1,6 +1,7 @@
 import type { Change } from "./api";
 import { changeLabels } from "./api";
 import { icon, type IconName } from "./dom";
+import { describe } from "./languages";
 
 interface Node {
   name: string;
@@ -60,12 +61,16 @@ function build(paths: string[]) {
   return root;
 }
 
+const CONFIG = /^(YAML|TOML|Properties files|XML|Dockerfile|Nginx|CMake)$/;
+
+/** An icon for the file's kind, judged by the same language lookup as highlighting. */
 export function fileIcon(name: string): IconName {
-  const ext = name.split(".").pop() || "";
-  if (/^(js|ts|tsx|jsx|rs|py)$/.test(ext)) return "script";
-  if (ext === "json") return "json";
-  if (ext === "css") return "braces";
-  return "text";
+  const language = describe(name)?.name;
+  if (!language || language === "Markdown") return "text";
+  if (language === "JSON") return "json";
+  if (/^(CSS|SCSS|Sass|LESS)$/.test(language)) return "braces";
+  if (CONFIG.test(language)) return "config";
+  return "script";
 }
 
 function checkbox(node: Node, options: TreeOptions, selection: Selection) {
