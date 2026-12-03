@@ -79,7 +79,14 @@ export const api = {
   clearModel: () => invoke<void>("clear_model_settings"),
   generateMessage: (root: string, paths: string[], settings: ModelSettings) =>
     invoke<string>("generate_commit_message", { root, paths, settings }),
-  openProject: (path: string) => invoke<Project>("open_project", { path }),
+  /** Resolves to null when another window has the project open: it comes to the front. */
+  openProject: (path: string) =>
+    invoke<Project | null>("open_project", { path }),
+  /** What this window opens first: `open`, or for the main window the last project. */
+  windowStart: () =>
+    invoke<{ main: boolean; open: string | null }>("window_start"),
+  /** Opens another window, empty or on a project; an open project's window comes forward. */
+  newWindow: (path: string | null) => invoke<void>("new_window", { path }),
   readChanges: (root: string) => invoke<Snapshot>("read_changes", { root }),
   listFiles: (root: string) => invoke<FileListing>("list_files", { root }),
   /** `encoding` reads the file in that encoding instead of recognising it. */

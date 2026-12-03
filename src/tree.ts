@@ -37,6 +37,8 @@ export interface TreeOptions {
   selection?: Selection;
   /** Shows the checkboxes without letting them change. */
   locked?: boolean;
+  /** One row per file, with its folder beside the name, instead of a tree. */
+  flat?: boolean;
   select(path: string): void;
   toggle(path: string): void;
 }
@@ -123,6 +125,13 @@ function row(node: Node, depth: number, open: boolean, options: TreeOptions) {
   name.className = "row-name";
   name.textContent = node.name;
   item.append(name);
+  const folder = node.path.slice(0, Math.max(node.path.lastIndexOf("/"), 0));
+  if (options.flat && folder) {
+    const hint = document.createElement("span");
+    hint.className = "row-folder";
+    hint.textContent = folder;
+    item.append(hint);
+  }
   const change = options.changes[node.path];
   if (!node.children && change) {
     const badge = document.createElement("span");
@@ -165,7 +174,15 @@ export function renderTree(container: HTMLElement, options: TreeOptions) {
       if (node.children && open) append(node.children, depth + 1);
     }
   }
-  append(build(options.paths), 0);
+  if (options.flat) {
+    const sorted = [...options.paths].sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true }),
+    );
+    for (const path of sorted) {
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      fragment.append(row({ name, path, files: [path] }, 0, false, options));
+    }
+  } else append(build(options.paths), 0);
   const focused = container.contains(document.activeElement)
     ? (document.activeElement as HTMLElement).dataset.path
     : undefined;

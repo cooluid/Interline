@@ -278,7 +278,6 @@ test("冲突文件和嵌套仓库默认不勾选，也不能勾选", async ({ pa
   const refused = [
     ["both.txt", /冲突/],
     ["vendor/inner", /另一个 Git 仓库/],
-    ["vendor", /没有可以提交的文件/],
   ] as const;
   for (const [path, reason] of refused) {
     const box = page.getByRole("checkbox", {
@@ -289,6 +288,14 @@ test("冲突文件和嵌套仓库默认不勾选，也不能勾选", async ({ pa
     await expect(box).not.toBeChecked();
     await expect(box).toHaveAttribute("title", reason);
   }
+  // A folder holding nothing that can be committed has nothing to tick either.
+  await page.getByRole("button", { name: "以树形显示" }).click();
+  const folder = page.getByRole("checkbox", {
+    name: "提交时包含 vendor",
+    exact: true,
+  });
+  await expect(folder).toBeDisabled();
+  await expect(folder).toHaveAttribute("title", /没有可以提交的文件/);
   await page.locator("#select-all").uncheck();
   await expect(page.locator("#selected-count")).toHaveText("已选 0 / 2");
   await page.locator("#select-all").check();
@@ -365,4 +372,33 @@ test("提交进行中可以取消，取消后保留提交信息", async ({ page 
     "commit_changes",
     "cancel_operation",
   ]);
+});
+
+test("改动默认平铺显示所在目录，可以切换成树并记住", async ({ page }) => {
+  await page.evaluate(async () => {
+    window.fixture.setChange("src/ui/view.ts", { status: "M", oldPath: null });
+    await window.fixture.changed();
+  });
+  const row = page.locator('[data-path="src/ui/view.ts"]');
+  await expect(row).toBeVisible();
+  await expect(row.locator(".row-name")).toHaveText("view.ts");
+  await expect(row.locator(".row-folder")).toHaveText("src/ui");
+  // A file at the top of the project has no folder to show.
+  await expect(page.locator('[data-path="large.txt"] .row-folder')).toHaveCount(
+    0,
+  );
+  await expect(page.locator(".tree-row.directory")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "以树形显示" }).click();
+  await expect(page.locator('[data-path="src"]')).toHaveClass(/directory/);
+  await expect(row.locator(".row-folder")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "以列表显示" })).toBeVisible();
+
+  // The fake backend starts over on reload; the chosen view is what must survive.
+  await page.reload();
+  await expect(page.locator("#branch")).toHaveText("main");
+  await expect(page.getByRole("button", { name: "以列表显示" })).toBeVisible();
+  // The full file list is always a tree, so the switch only belongs to the changes.
+  await page.getByRole("button", { name: "全部文件", exact: true }).click();
+  await expect(page.locator("#changes-view")).toBeHidden();
 });

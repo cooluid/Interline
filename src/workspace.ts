@@ -57,8 +57,10 @@ export class Workspace {
     },
   };
 
+  /** Resolves to null, changing nothing, when another window has the project open. */
   async open(folder: string) {
     const next = await api.openProject(folder);
+    if (!next) return null;
     this.project = next;
     ++this.revision;
     ++this.filesRevision;

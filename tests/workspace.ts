@@ -60,6 +60,10 @@ const encoded = new Map<
 let listTruncated = false;
 let held: { resolve(): void; reject(reason: string): void } | undefined;
 const holds = new Set<string>();
+/** What the next folder dialog answers; null is cancelling it. */
+let nextFolder: string | null = null;
+/** Projects another window has open: opening one here brings that window forward. */
+const elsewhere = new Set<string>();
 
 /** Lets tests change the fake disk and repository and answer dialogs. */
 const fixture = {
@@ -103,6 +107,10 @@ const fixture = {
   /** Keeps the next call of `command` running until it is cancelled. */
   holdNext: (command: string) => void holds.add(command),
   finishHeld: () => held?.resolve(),
+  /** Answers the next folder dialog with `path`. */
+  chooseFolder: (path: string | null) => void (nextFolder = path),
+  /** Makes `path` open in another window, as far as this one can tell. */
+  openElsewhere: (path: string) => void elsewhere.add(path),
 };
 declare global {
   interface Window {
@@ -142,7 +150,7 @@ mockIPC(
     const input = args as Record<string, unknown>;
     const path = input.path as string;
     if (
-      !/^(read_|list_|open_|plugin:event|plugin:app|system_locale|set_locale)/.test(
+      !/^(read_|list_|open_|window_start|plugin:event|plugin:app|system_locale|set_locale)/.test(
         command,
       )
     )
@@ -160,7 +168,30 @@ mockIPC(
       case "generate_commit_message": {
         return operation(command, () => {}).then(() => "调整所选文件");
       }
+      case "window_start":
+        // `?second` is a window other than the first; `?open=` one opened on a project.
+        return {
+          main: !options.has("second") && !options.has("open"),
+          open: options.get("open"),
+        };
+      case "new_window":
+        return null;
+      case "plugin:dialog|open": {
+        const folder = nextFolder;
+        nextFolder = null;
+        return folder;
+      }
       case "open_project":
+        if (elsewhere.has(path)) return null;
+        if (path.startsWith("/missing/"))
+          throw "无法打开文件夹：没有这个文件夹";
+        if (path !== root)
+          return {
+            root: path,
+            name: path.slice(path.lastIndexOf("/") + 1),
+            git: true,
+            warning: null,
+          };
         return gitMissing
           ? {
               root,

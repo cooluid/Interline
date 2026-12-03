@@ -348,12 +348,13 @@ async fn completion(profile: &Profile, patch: String) -> Result<String, String> 
 #[tauri::command]
 pub async fn generate_commit_message(
     app: AppHandle,
+    window: tauri::Window,
     state: State<'_, Session>,
     root: String,
     paths: Vec<String>,
     settings: ModelSettings,
 ) -> Result<String, String> {
-    let (dir, git) = state.current(&root)?;
+    let (dir, git) = state.current(window.label(), &root)?;
     if !git {
         return Err(tr!(
             "这个文件夹不是 Git 仓库",

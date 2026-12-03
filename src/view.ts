@@ -4,7 +4,8 @@ import {
   TEXT_LIMIT_MB,
   type Snapshot,
 } from "./api";
-import { button, el } from "./dom";
+import { button, el, icon } from "./dom";
+import { preferences } from "./preferences";
 import { currentLocale, t } from "./i18n";
 import type { DocumentSession } from "./document-session";
 import { operationLabels, type Operations } from "./operations";
@@ -236,6 +237,8 @@ export class View {
     this.actions.renderAssistant();
     const message = el<HTMLTextAreaElement>("commit-message");
     message.disabled = !!operations.running;
+    // A message in progress keeps the box open; an empty one folds to a single line.
+    message.classList.toggle("filled", !!message.value);
     const commit = button("commit");
     commit.disabled = !chosen || !message.value.trim() || busy;
     commit.textContent =
@@ -270,6 +273,15 @@ export class View {
     el("files").classList.toggle("active", scope === "files");
     button("changes").disabled = !project?.git;
     button("files").disabled = !project;
+    const listView = preferences().changesView === "list";
+    const viewToggle = button("changes-view");
+    viewToggle.hidden = scope !== "changes" || !project?.git;
+    // Like VS Code, the button shows the view it switches to.
+    viewToggle.replaceChildren(icon(listView ? "tree" : "list"));
+    label(
+      "changes-view",
+      t(listView ? "changesView.tree" : "changesView.list"),
+    );
     el("tree-message").textContent = treeMessage(workspace);
     renderTree(el("tree"), {
       paths,
@@ -289,6 +301,7 @@ export class View {
             }
           : undefined,
       locked: !!this.operations.running,
+      flat: scope === "changes" && listView,
       select: this.actions.select,
       toggle: this.actions.toggle,
     });

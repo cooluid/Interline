@@ -1,7 +1,7 @@
 import "./style.css";
 import { getVersion } from "@tauri-apps/api/app";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open, confirm } from "@tauri-apps/plugin-dialog";
 import { button, el, iconsInPage } from "./dom";
 import { DocumentSession } from "./document-session";
@@ -20,9 +20,17 @@ import {
   applyAppearance,
   onPreferencesChange,
   preferences,
+  updatePreferences,
 } from "./preferences";
+import {
+  ProjectMenu,
+  renderWelcomeRecent,
+  type ProjectActions,
+} from "./project-menu";
 import { QuickOpen } from "./quick-open";
+import { forgetProject, onRecentChange, rememberProject } from "./recent";
 import { SettingsDialog } from "./settings-dialog";
+import { describeSidebar, setUpSidebar, toggleSidebar } from "./sidebar";
 import { focusPath, navigateTree } from "./tree";
 import { View } from "./view";
 import { Workspace, type Scope } from "./workspace";
@@ -31,7 +39,8 @@ const PROJECT_KEY = "interline.project";
 const REFRESH_DELAY = 180;
 
 const isMac = navigator.platform.includes("Mac");
-const shortcut = (key: string) => (isMac ? "⌘" : "Ctrl+") + key;
+const shortcut = (key: string, shift = false) =>
+  isMac ? (shift ? "⇧⌘" : "⌘") + key : "Ctrl+" + (shift ? "Shift+" : "") + key;
 document.body.classList.toggle("mac", isMac);
 applyAppearance();
 translatePage();
@@ -48,6 +57,7 @@ function localizeChrome() {
   button("settings").title = t("settings.buttonTitle", {
     key: shortcut(","),
   });
+  describeSidebar(shortcut("B"));
 }
 localizeChrome();
 
@@ -118,6 +128,8 @@ async function openFromQuickOpen(path: string) {
   doc.editor?.focus();
 }
 
+setUpSidebar();
+
 function showError(value: unknown) {
   const box = el("error");
   box.querySelector("span")!.textContent =
@@ -178,13 +190,24 @@ async function setScope(next: Scope) {
 }
 
 async function activate(folder: string) {
-  const next = await workspace.open(folder);
+  let next;
+  try {
+    next = await workspace.open(folder);
+  } catch (e) {
+    // A recent project that was moved or deleted leaves the list.
+    forgetProject(folder);
+    renderWelcomeRecent(projectActions);
+    throw e;
+  }
+  // Another window has it open, and has come to the front.
+  if (!next) return;
   assistant.reset();
   quickOpen.reset();
   doc.close();
   el("error").hidden = true;
   view.tree();
   localStorage.setItem(PROJECT_KEY, next.root);
+  rememberProject(next);
   if (next.warning) showError(next.warning);
   await refresh();
   const first = Object.keys(workspace.snapshot.changes)[0];
@@ -193,20 +216,57 @@ async function activate(folder: string) {
 }
 
 let choosing = false;
-async function chooseProject() {
-  if (choosing || operations.busy) return;
+/** Asks for a project folder; null when cancelled or when a dialog is already up. */
+async function pickFolder() {
+  if (choosing) return null;
   choosing = true;
   try {
-    const folder = await open({
+    return await open({
       directory: true,
       multiple: false,
       title: t("open.dialogTitle"),
     });
-    if (folder && (await doc.canLeave())) await activate(folder);
   } finally {
     choosing = false;
   }
 }
+
+async function chooseProject() {
+  if (operations.busy) return;
+  const folder = await pickFolder();
+  if (folder) await openHere(folder);
+}
+
+async function openHere(folder: string) {
+  if (operations.busy || folder === workspace.root) return;
+  if (await doc.canLeave()) await activate(folder);
+}
+
+async function openInNewWindow(folder: string) {
+  try {
+    await api.newWindow(folder);
+  } catch (e) {
+    forgetProject(folder);
+    throw e;
+  }
+}
+
+const projectActions: ProjectActions = {
+  current: () => workspace.root ?? null,
+  busy: () => operations.busy,
+  openHere: (root) => run(() => openHere(root)),
+  openInNewWindow: (root) => run(() => openInNewWindow(root)),
+  chooseHere: () => run(chooseProject),
+  chooseInNewWindow: () =>
+    run(async () => {
+      const folder = await pickFolder();
+      if (folder) await openInNewWindow(folder);
+    }),
+  newWindow: () => run(() => api.newWindow(null)),
+  shortcut,
+};
+const projectMenu = new ProjectMenu(projectActions);
+onRecentChange(() => renderWelcomeRecent(projectActions));
 
 async function reload() {
   if (await doc.reload()) await refresh();
@@ -220,6 +280,10 @@ for (const id of ["open", "welcome-open"])
 button("settings").onclick = () => run(() => assistant.configure());
 button("generate-message").onclick = () => run(() => assistant.generate());
 button("changes").onclick = () => run(() => setScope("changes"));
+button("changes-view").onclick = () =>
+  updatePreferences({
+    changesView: preferences().changesView === "list" ? "tree" : "list",
+  });
 for (const id of ["files", "browse"])
   button(id).onclick = () => run(() => setScope("files"));
 button("save").onclick = () => run(save);
@@ -259,6 +323,18 @@ el("tree").onkeydown = (event) =>
     if (!doc.dirty) run(() => doc.select(path));
   });
 window.addEventListener("keydown", (e) => {
+  // On macOS the File menu's New Window item has the shortcut.
+  if (
+    !isMac &&
+    e.ctrlKey &&
+    e.shiftKey &&
+    !e.altKey &&
+    e.key.toLowerCase() === "n"
+  ) {
+    e.preventDefault();
+    projectActions.newWindow();
+    return;
+  }
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
   const key = e.key.toLowerCase();
   if (assistant.settings.open) return;
@@ -274,8 +350,14 @@ window.addEventListener("keydown", (e) => {
     run(() => assistant.configure());
     return;
   }
+  if (key === "b" && (isMac ? e.metaKey : e.ctrlKey)) {
+    e.preventDefault();
+    toggleSidebar();
+    return;
+  }
   if (key === "o" || key === "s") {
     e.preventDefault();
+    projectMenu.hide(false);
     run(key === "o" ? chooseProject : save);
   } else if (
     key === "f" &&
@@ -320,6 +402,12 @@ onPreferencesChange((next, previous) => {
   applyAppearance(next);
   if (next.wrap !== previous.wrap || next.tabSize !== previous.tabSize)
     editorSettingsChanged();
+  if (next.changesView !== previous.changesView) view.tree();
+  if (
+    next.sidebarHidden !== previous.sidebarHidden ||
+    next.sidebarWidth !== previous.sidebarWidth
+  )
+    describeSidebar(shortcut("B"));
   doc.editor?.applySettings();
   if (next.locale !== previous.locale) run(applyLocale);
 });
@@ -327,8 +415,11 @@ onPreferencesChange((next, previous) => {
 async function start() {
   systemLocale = await api.systemLocale();
   await applyLocale();
-  await listen("open-settings", () => run(() => assistant.configure()));
-  await listen<string>("workspace-changed", (e) => {
+  const role = await api.windowStart();
+  // Events for this window only: each window has its own project.
+  const current = getCurrentWebviewWindow();
+  await current.listen("open-settings", () => run(() => assistant.configure()));
+  await current.listen<string>("workspace-changed", (e) => {
     if (e.payload === workspace.root) queueRefresh();
   });
   await getCurrentWindow().onCloseRequested(async (event) => {
@@ -348,8 +439,12 @@ async function start() {
   window.addEventListener("focus", () => {
     if (workspace.project) queueRefresh();
   });
-  const previous = localStorage.getItem(PROJECT_KEY);
-  if (previous) {
+  renderWelcomeRecent(projectActions);
+  // The main window reopens the last project; other windows open theirs, or start empty.
+  if (role.open) await activate(role.open);
+  else if (role.main) {
+    const previous = localStorage.getItem(PROJECT_KEY);
+    if (!previous) return;
     try {
       await activate(previous);
     } catch (e) {

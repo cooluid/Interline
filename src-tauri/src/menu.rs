@@ -47,10 +47,17 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         app,
         tr!("文件", "File"),
         true,
-        &[&PredefinedMenuItem::close_window(
-            app,
-            Some(tr!("关闭窗口", "Close Window")),
-        )?],
+        &[
+            &MenuItem::with_id(
+                app,
+                crate::NEW_WINDOW_MENU,
+                tr!("新建窗口", "New Window"),
+                true,
+                Some("Cmd+Shift+N"),
+            )?,
+            &separator()?,
+            &PredefinedMenuItem::close_window(app, Some(tr!("关闭窗口", "Close Window")))?,
+        ],
     )?;
     let edit = Submenu::with_items(
         app,

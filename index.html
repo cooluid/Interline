@@ -14,15 +14,20 @@
           <div class="brand" data-tauri-drag-region>
             <span class="brand-lines"><i></i><i></i><i></i></span>Interline
           </div>
-          <button
-            id="open"
-            class="icon-button"
-            data-i18n-label="open.label"
-            aria-label="打开项目"
-            title="打开项目"
-          >
-            <i data-icon="folder-open"></i>
-          </button>
+          <div class="titlebar-actions">
+            <button
+              id="open"
+              class="icon-button"
+              data-i18n-label="open.label"
+              aria-label="打开项目"
+              title="打开项目"
+            >
+              <i data-icon="folder-open"></i>
+            </button>
+            <button id="toggle-sidebar" class="icon-button">
+              <i data-icon="panel"></i>
+            </button>
+          </div>
         </div>
         <div class="document-bar" data-tauri-drag-region>
           <div id="file-location" data-tauri-drag-region hidden>
@@ -85,11 +90,20 @@
       <div id="workspace">
         <aside>
           <div class="project-head">
-            <span class="project-glyph"><i data-icon="folders"></i></span>
-            <div>
-              <small data-i18n="workspace">工作区</small
-              ><strong id="project-name">未打开项目</strong>
-            </div>
+            <button
+              id="project-switcher"
+              class="project-switcher"
+              type="button"
+              aria-haspopup="menu"
+              aria-controls="project-menu"
+              aria-expanded="false"
+              data-i18n-title="project.switch"
+              title="最近的项目和窗口"
+            >
+              <i data-icon="folders"></i
+              ><strong id="project-name">未打开项目</strong
+              ><i data-icon="down"></i>
+            </button>
             <button
               id="settings"
               class="icon-button"
@@ -100,6 +114,14 @@
               <i data-icon="settings"></i>
             </button>
           </div>
+          <div
+            id="project-menu"
+            class="project-menu"
+            role="menu"
+            data-i18n-label="project.menu"
+            aria-label="项目"
+            hidden
+          ></div>
           <div
             class="scope"
             role="group"
@@ -112,7 +134,9 @@
               <span id="total">0</span></button
             ><button id="files">
               <i data-icon="tree"></i
-              ><span data-i18n="scope.files">全部文件</span>
+              ><span data-i18n="scope.files">全部文件</span></button
+            ><button id="changes-view" class="scope-view" type="button" hidden>
+              <i data-icon="tree"></i>
             </button>
           </div>
           <div class="tree-area">
@@ -141,7 +165,7 @@
             </div>
             <textarea
               id="commit-message"
-              rows="3"
+              rows="1"
               placeholder="提交信息"
               data-i18n-label="commit.label"
               aria-label="提交信息"
@@ -200,6 +224,15 @@
               >
             </button>
           </div>
+          <div
+            id="sidebar-resizer"
+            class="sidebar-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            tabindex="0"
+            data-i18n-label="sidebar.resize"
+            aria-label="调整侧栏宽度"
+          ></div>
         </aside>
         <main>
           <div id="welcome" class="empty">
@@ -215,6 +248,17 @@
                 <i data-icon="folder-open"></i
                 ><span data-i18n="open.label">打开项目</span>
               </button>
+              <section
+                id="welcome-recent"
+                class="welcome-recent"
+                aria-labelledby="welcome-recent-heading"
+                hidden
+              >
+                <h2 id="welcome-recent-heading" data-i18n="recent.heading">
+                  最近打开
+                </h2>
+                <ul id="welcome-recent-list"></ul>
+              </section>
             </div>
           </div>
           <div id="no-file" class="empty" hidden>
