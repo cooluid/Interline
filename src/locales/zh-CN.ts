@@ -13,6 +13,7 @@ export const zh = {
   "view.modes": "文件视图",
   "view.diff": "改动对照",
   "view.edit": "文件内容",
+  "view.image": "图片",
   "discard.changes": "放弃改动",
   "discard.restore": "恢复文件",
   "discard.deleteNew": "删除新文件",
@@ -103,6 +104,13 @@ export const zh = {
   "note.binary":
     "此文件是二进制文件，或无法识别它的编码。如果它是文本，可以在右下角的编码菜单里换一种编码打开。",
   "error.close": "关闭提示",
+  "image.before": "改动前",
+  "image.after": "改动后",
+  "image.added": "新增",
+  "image.deleted": "已删除",
+  "image.same": "图片内容没有变化",
+  "image.tooLarge": "超过 {size} MB，没有显示",
+  "image.broken": "无法显示这张图片",
   fold: "折叠",
   unfold: "展开",
 

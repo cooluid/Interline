@@ -13,6 +13,7 @@ export const en: Record<keyof typeof zh, Message> = {
   "view.modes": "File view",
   "view.diff": "Changes",
   "view.edit": "File",
+  "view.image": "Image",
   "discard.changes": "Discard Changes",
   "discard.restore": "Restore File",
   "discard.deleteNew": "Delete New File",
@@ -110,6 +111,13 @@ export const en: Record<keyof typeof zh, Message> = {
   "note.binary":
     "This file is binary, or its encoding is not recognised. If it is text, reopen it with another encoding from the menu at the bottom right.",
   "error.close": "Dismiss",
+  "image.before": "Before",
+  "image.after": "After",
+  "image.added": "Added",
+  "image.deleted": "Deleted",
+  "image.same": "The picture itself is unchanged",
+  "image.tooLarge": "Larger than {size} MB, so not shown",
+  "image.broken": "This picture can't be shown",
   fold: "Fold",
   unfold: "Unfold",
 

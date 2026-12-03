@@ -3,6 +3,7 @@ import { changeLabel } from "./api";
 import { t, type MessageKey } from "./i18n";
 import { icon, type IconName } from "./dom";
 import { describe } from "./languages";
+import { imageType } from "./image-view";
 
 interface Node {
   name: string;
@@ -107,7 +108,8 @@ export function fileIcon(name: string): IconName {
   let kind = kinds.get(name);
   if (kind) return kind;
   const language = describe(name)?.name;
-  if (!language || language === "Markdown") kind = "text";
+  if (imageType(name)) kind = "image";
+  else if (!language || language === "Markdown") kind = "text";
   else if (language === "JSON") kind = "json";
   else if (/^(CSS|SCSS|Sass|LESS)$/.test(language)) kind = "braces";
   else if (CONFIG.test(language)) kind = "config";

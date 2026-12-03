@@ -10,6 +10,7 @@ import { currentLocale, t } from "./i18n";
 import type { DocumentSession } from "./document-session";
 import { operationLabels, type Operations } from "./operations";
 import { FileTree } from "./tree";
+import { ImageView, isSvg } from "./image-view";
 import type { Workspace } from "./workspace";
 
 export interface ViewActions {
@@ -134,6 +135,7 @@ function renderBranchActions(
 /** Writes workspace, document and operation state into the page. */
 export class View {
   readonly fileTree = new FileTree(el("tree"), el("tree-area"));
+  readonly imageView = new ImageView(el("image-view"));
 
   constructor(
     private readonly workspace: Workspace,
@@ -151,10 +153,13 @@ export class View {
     el("filename").textContent = doc.name;
     el("crumb").textContent = doc.path.split("/").slice(0, -1).join(" / ");
     el("file-location").title = doc.path;
-    const note = fileNote(workspace, doc);
+    const pictures = doc.pictures;
+    const note = pictures ? "" : fileNote(workspace, doc);
     el("file-note").textContent = note;
     el("file-note").hidden = !note;
-    el("editor").hidden = !!note;
+    el("editor").hidden = !!note || !!pictures;
+    el("image-view").hidden = !pictures;
+    this.imageView.show(pictures);
 
     const discardable = operations.discardable;
     el("file-tools").hidden = !editor && !discardable;
@@ -186,15 +191,18 @@ export class View {
 
     el("diff-mode").hidden = !change && !(workspace.project?.git && dirty);
     el("edit-mode").hidden = !!file && !file.exists;
-    for (const mode of ["diff", "edit"] as const) {
-      const active = editor?.mode === mode;
+    button("image-mode").hidden = !editor || !isSvg(doc.path);
+    for (const mode of ["diff", "edit", "image"] as const) {
+      const active =
+        mode === "image" ? doc.picture : !doc.picture && editor?.mode === mode;
       button(mode + "-mode").classList.toggle("active", active);
       button(mode + "-mode").setAttribute("aria-pressed", String(active));
     }
 
     const encoding = el<HTMLSelectElement>("encoding");
     const picker = el("encoding-picker");
-    picker.hidden = !file || !file.exists || file.tooLarge || file.directory;
+    picker.hidden =
+      !file || !file.exists || file.tooLarge || file.directory || !!doc.images;
     encoding.value = "";
     encoding.disabled = doc.loading || doc.saving || !!operations.running;
     const encodingText = file?.encoding
@@ -208,7 +216,7 @@ export class View {
     el<HTMLOptGroupElement>("encoding-convert").disabled =
       !editor || !file?.encoding || doc.conflicted;
 
-    if (editor && doc.path) {
+    if (editor && doc.path && !doc.picture) {
       const { line, column, selections } = editor.cursor;
       el("cursor").textContent =
         t("status.cursor", { line, column }) +

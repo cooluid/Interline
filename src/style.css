@@ -1626,6 +1626,71 @@ footer {
   color: var(--red);
 }
 #conflict,
+/* Pictures: the committed copy and the current one side by side, stacked when narrow. */
+#image-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.pictures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-auto-rows: minmax(260px, 1fr);
+  gap: 18px;
+  min-height: 100%;
+  padding: 20px;
+}
+.picture {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+.picture-frame {
+  position: relative;
+  flex: 1;
+  min-height: 200px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+/* Centred and shrunk to fit, never enlarged; a checkerboard shows through transparency. */
+.picture-frame img {
+  position: absolute;
+  inset: 16px;
+  margin: auto;
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  background: repeating-conic-gradient(var(--line) 0 25%, var(--bg) 0 50%) 0 0 /
+    16px 16px;
+}
+.picture-note {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 16px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+.picture figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--soft);
+}
+.picture figcaption strong {
+  font-weight: 650;
+  color: var(--ink);
+}
+.picture-remark {
+  color: var(--muted);
+}
 #file-note {
   padding: 10px 20px;
   font-size: 12px;

@@ -535,11 +535,12 @@ pub fn local_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
 enum Contents {
     Missing,
     Directory,
-    TooLarge,
+    /// Over the size limit, with its size.
+    TooLarge(u64),
     Bytes(Vec<u8>),
 }
 
-fn read_work_tree(target: &Path) -> Result<Contents, String> {
+fn read_work_tree(target: &Path, limit: u64) -> Result<Contents, String> {
     let missing = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
     let failed = io_error(tr!("无法读取文件", "Couldn't read the file"));
     let size = match fs::metadata(target) {
@@ -548,8 +549,8 @@ fn read_work_tree(target: &Path) -> Result<Contents, String> {
         Err(e) if missing(&e) => return Ok(Contents::Missing),
         Err(e) => return Err(failed(e)),
     };
-    if size > MAX_TEXT_BYTES {
-        return Ok(Contents::TooLarge);
+    if size > limit {
+        return Ok(Contents::TooLarge(size));
     }
     match fs::read(target) {
         Ok(bytes) => Ok(Contents::Bytes(bytes)),
@@ -560,10 +561,10 @@ fn read_work_tree(target: &Path) -> Result<Contents, String> {
 
 /// Reads the committed copy of `path` with one Git process: `cat-file --batch` gives the
 /// size before the content, so a copy over the limit is not read at all.
-fn read_head(root: &Path, path: &str) -> Result<Contents, String> {
+fn read_head(root: &Path, path: &str, limit: u64) -> Result<Contents, String> {
     // The batch protocol is line based; a name with a line break takes two processes.
     if path.contains('\n') {
-        return read_head_by_name(root, path);
+        return read_head_by_name(root, path, limit);
     }
     let failed = io_error(tr!("无法读取 Git 原文", "Couldn't read the committed copy"));
     let mut child = command(root)?
@@ -603,8 +604,8 @@ fn read_head(root: &Path, path: &str) -> Result<Contents, String> {
                 "Couldn't read the size of the committed copy"
             )
         })?;
-        if size > MAX_TEXT_BYTES {
-            return Ok(Contents::TooLarge);
+        if size > limit {
+            return Ok(Contents::TooLarge(size));
         }
         let mut bytes = Vec::with_capacity(size as usize);
         output.take(size).read_to_end(&mut bytes).map_err(&failed)?;
@@ -619,7 +620,7 @@ fn read_head(root: &Path, path: &str) -> Result<Contents, String> {
     read
 }
 
-fn read_head_by_name(root: &Path, path: &str) -> Result<Contents, String> {
+fn read_head_by_name(root: &Path, path: &str, limit: u64) -> Result<Contents, String> {
     let spec = format!("HEAD:{path}");
     let size = git(root, &["cat-file", "-s", &spec])?;
     if !size.status.success() {
@@ -634,13 +635,105 @@ fn read_head_by_name(root: &Path, path: &str) -> Result<Contents, String> {
                 "Couldn't read the size of the committed copy"
             )
         })?;
-    if size > MAX_TEXT_BYTES {
-        return Ok(Contents::TooLarge);
+    if size > limit {
+        return Ok(Contents::TooLarge(size));
     }
     Ok(Contents::Bytes(checked_git(
         root,
         &["cat-file", "blob", &spec],
     )?))
+}
+
+/// Pictures larger than this are not shown. Keep in sync with `IMAGE_LIMIT_MB` in
+/// `src/api.ts`.
+pub const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+
+/// One copy of a picture: its bytes in base64, or none when over the size limit.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct ImageCopy {
+    pub data: Option<String>,
+    pub bytes: u64,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct Images {
+    /// Tells whether either copy changed since it was last read.
+    pub stamp: String,
+    /// Set when the stamp matches the one the caller has; the copies are then left out.
+    pub unchanged: bool,
+    /// The copy on disk, if there is one.
+    pub current: Option<ImageCopy>,
+    /// The committed copy of `base_path`, when asked for and there is one.
+    pub base: Option<ImageCopy>,
+}
+
+fn image_copy(contents: Contents) -> Option<ImageCopy> {
+    use base64::Engine;
+    match contents {
+        Contents::Missing | Contents::Directory => None,
+        Contents::TooLarge(bytes) => Some(ImageCopy { data: None, bytes }),
+        Contents::Bytes(bytes) => Some(ImageCopy {
+            data: Some(base64::engine::general_purpose::STANDARD.encode(&bytes)),
+            bytes: bytes.len() as u64,
+        }),
+    }
+}
+
+/// Reads a picture and its committed copy, unless neither changed since `known` (an earlier
+/// result's stamp): pictures are re-read on every refresh, and can be large.
+pub fn images(
+    root: &Path,
+    path: &str,
+    base_path: Option<&str>,
+    known: Option<&str>,
+) -> Result<Images, String> {
+    let target = local_path(root, path)?;
+    let disk = match fs::metadata(&target) {
+        Ok(meta) if meta.is_file() => {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |since| since.as_nanos());
+            format!("{}:{modified}", meta.len())
+        }
+        _ => "-".to_owned(),
+    };
+    let committed = match base_path {
+        Some(old) => {
+            local_path(root, old)?;
+            let out = git(
+                root,
+                &["rev-parse", "--verify", "--quiet", &format!("HEAD:{old}")],
+            )?;
+            if out.status.success() {
+                String::from_utf8_lossy(&out.stdout).trim().to_owned()
+            } else {
+                "-".to_owned()
+            }
+        }
+        None => "-".to_owned(),
+    };
+    let stamp = format!("{disk}|{committed}");
+    if known == Some(stamp.as_str()) {
+        return Ok(Images {
+            stamp,
+            unchanged: true,
+            current: None,
+            base: None,
+        });
+    }
+    let current = image_copy(read_work_tree(&target, MAX_IMAGE_BYTES)?);
+    let base = match base_path {
+        Some(old) if committed != "-" => image_copy(read_head(root, old, MAX_IMAGE_BYTES)?),
+        _ => None,
+    };
+    Ok(Images {
+        stamp,
+        unchanged: false,
+        current,
+        base,
+    })
 }
 
 /// Reads a file and its committed copy. `encoding` names the encoding to read them in;
@@ -664,10 +757,10 @@ pub fn document(
         bom: false,
     };
     let mut found = None;
-    match read_work_tree(&target)? {
+    match read_work_tree(&target, MAX_TEXT_BYTES)? {
         Contents::Missing => doc.exists = false,
         Contents::Directory => doc.directory = true,
-        Contents::TooLarge => doc.too_large = true,
+        Contents::TooLarge(_) => doc.too_large = true,
         Contents::Bytes(bytes) => match text::decode(&bytes, chosen, None) {
             Some(decoded) => {
                 found = Some(decoded.encoding);
@@ -693,9 +786,9 @@ pub fn document(
     }
     if let Some(old) = base_path {
         local_path(root, old)?;
-        match read_head(root, old)? {
+        match read_head(root, old, MAX_TEXT_BYTES)? {
             Contents::Missing | Contents::Directory => {}
-            Contents::TooLarge => doc.too_large = true,
+            Contents::TooLarge(_) => doc.too_large = true,
             Contents::Bytes(bytes) => {
                 // The committed copy usually has the work tree copy's encoding.
                 let decoded = chosen
@@ -1080,24 +1173,89 @@ mod tests {
             Contents::Bytes(bytes) => String::from_utf8(bytes).unwrap(),
             _ => panic!("expected the committed text"),
         };
-        assert_eq!(bytes(read_head(&root, "note.txt").unwrap()), "before\n");
         assert_eq!(
-            bytes(read_head(&root, "line\nbreak.txt").unwrap()),
+            bytes(read_head(&root, "note.txt", MAX_TEXT_BYTES).unwrap()),
+            "before\n"
+        );
+        assert_eq!(
+            bytes(read_head(&root, "line\nbreak.txt", MAX_TEXT_BYTES).unwrap()),
             "odd name\n"
         );
         assert!(matches!(
-            read_head(&root, "big.log").unwrap(),
-            Contents::TooLarge
+            read_head(&root, "big.log", MAX_TEXT_BYTES).unwrap(),
+            Contents::TooLarge(size) if size == MAX_TEXT_BYTES + 1
         ));
         assert!(matches!(
-            read_head(&root, "new.txt").unwrap(),
+            read_head(&root, "new.txt", MAX_TEXT_BYTES).unwrap(),
             Contents::Missing
         ));
         // A folder has no committed text of its own.
         assert!(matches!(
-            read_head(&root, "folder").unwrap(),
+            read_head(&root, "folder", MAX_TEXT_BYTES).unwrap(),
             Contents::Missing
         ));
+    }
+
+    #[test]
+    fn reads_both_copies_of_a_picture_and_skips_unchanged_ones() {
+        use base64::Engine;
+        let decode = |copy: &Option<ImageCopy>| {
+            let data = copy.as_ref().unwrap().data.as_ref().unwrap();
+            base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .unwrap()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "{args:?}");
+        run(&["init", "-q"]);
+        fs::write(root.join("logo.png"), [0x89, b'P', b'N', b'G', 1]).unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "first",
+        ]);
+        fs::write(root.join("logo.png"), [0x89, b'P', b'N', b'G', 2, 3]).unwrap();
+
+        let read = images(&root, "logo.png", Some("logo.png"), None).unwrap();
+        assert!(!read.unchanged);
+        assert_eq!(decode(&read.current), [0x89, b'P', b'N', b'G', 2, 3]);
+        assert_eq!(read.current.as_ref().unwrap().bytes, 6);
+        assert_eq!(decode(&read.base), [0x89, b'P', b'N', b'G', 1]);
+
+        let again = images(&root, "logo.png", Some("logo.png"), Some(&read.stamp)).unwrap();
+        assert!(again.unchanged && again.current.is_none() && again.base.is_none());
+        fs::write(root.join("logo.png"), [0x89, b'P', b'N', b'G', 4, 5, 6]).unwrap();
+        let changed = images(&root, "logo.png", Some("logo.png"), Some(&read.stamp)).unwrap();
+        assert!(!changed.unchanged);
+        assert_eq!(decode(&changed.current), [0x89, b'P', b'N', b'G', 4, 5, 6]);
+
+        // A new picture has no committed copy; a deleted one has no copy on disk.
+        fs::write(root.join("new.png"), [1, 2]).unwrap();
+        let added = images(&root, "new.png", None, None).unwrap();
+        assert!(added.base.is_none() && added.current.is_some());
+        fs::remove_file(root.join("logo.png")).unwrap();
+        let deleted = images(&root, "logo.png", Some("logo.png"), None).unwrap();
+        assert!(deleted.current.is_none() && deleted.base.is_some());
+
+        let huge = fs::File::create(root.join("huge.png")).unwrap();
+        huge.set_len(MAX_IMAGE_BYTES + 1).unwrap();
+        let large = images(&root, "huge.png", None, None).unwrap();
+        assert_eq!(
+            large.current,
+            Some(ImageCopy {
+                data: None,
+                bytes: MAX_IMAGE_BYTES + 1
+            })
+        );
+        assert!(images(&root, "../outside.png", None, None).is_err());
     }
 
     #[test]

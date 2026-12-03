@@ -64,6 +64,17 @@
                 <i data-icon="code"></i
                 ><span data-i18n="view.edit">文件内容</span>
               </button>
+              <button
+                id="image-mode"
+                data-i18n-label="view.image"
+                data-i18n-title="view.image"
+                aria-label="图片"
+                title="图片"
+                hidden
+              >
+                <i data-icon="image"></i
+                ><span data-i18n="view.image">图片</span>
+              </button>
             </div>
             <button
               id="discard"
@@ -279,6 +290,7 @@
               ><button id="reload" data-i18n="conflict.reload">重新载入</button>
             </div>
             <div id="editor"></div>
+            <div id="image-view" hidden></div>
             <div id="file-note" hidden></div>
           </section>
           <footer>

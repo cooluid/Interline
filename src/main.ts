@@ -314,6 +314,7 @@ el<HTMLSelectElement>("encoding").onchange = (event) => {
 };
 button("diff-mode").onclick = () => doc.show("diff");
 button("edit-mode").onclick = () => doc.show("edit");
+button("image-mode").onclick = () => doc.showPicture();
 
 el("tree").onkeydown = (event) =>
   view.fileTree.navigate(event, (path) => {
@@ -386,6 +387,7 @@ async function applyLocale() {
     setLocale(locale);
     localizeChrome();
     settingsDialog.localize();
+    view.imageView.localize();
     editorSettingsChanged();
     doc.editor?.applySettings();
     view.tree();

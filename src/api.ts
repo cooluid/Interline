@@ -45,6 +45,23 @@ export interface Stored {
 
 /** Matches `MAX_TEXT_BYTES` in `src-tauri/src/workspace.rs`. */
 export const TEXT_LIMIT_MB = 10;
+/** Matches `MAX_IMAGE_BYTES` in `src-tauri/src/workspace.rs`. */
+export const IMAGE_LIMIT_MB = 20;
+
+/** One copy of a picture: its bytes in base64, or null when over the size limit. */
+export interface ImageCopy {
+  data: string | null;
+  bytes: number;
+}
+/** A picture on disk and its committed copy. */
+export interface Images {
+  /** Changes whenever either copy does. */
+  stamp: string;
+  /** The stamp matched the one passed in: the copies are left out, as nothing changed. */
+  unchanged: boolean;
+  current: ImageCopy | null;
+  base: ImageCopy | null;
+}
 
 export interface FileListing {
   paths: string[];
@@ -96,6 +113,13 @@ export const api = {
     basePath: string | null,
     encoding: string | null,
   ) => invoke<FileData>("read_document", { root, path, basePath, encoding }),
+  /** Both copies of a picture, unless their stamp is still `known`. */
+  readImages: (
+    root: string,
+    path: string,
+    basePath: string | null,
+    known: string | null,
+  ) => invoke<Images>("read_images", { root, path, basePath, known }),
   /** Writes `after` over a file that still holds `before`; `saveAs` changes its encoding. */
   saveDocument: (
     root: string,

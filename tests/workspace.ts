@@ -1,6 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { Change, ModelSettings, Snapshot } from "../src/api";
+import type { Change, ImageCopy, ModelSettings, Snapshot } from "../src/api";
 
 const root = "/interline-test";
 const options = new URLSearchParams(location.search);
@@ -102,6 +102,13 @@ const holds = new Set<string>();
 let nextFolder: string | null = null;
 /** Projects another window has open: opening one here brings that window forward. */
 const elsewhere = new Set<string>();
+/** Pictures: the copy on disk and the committed one, either of which may be missing. */
+const pictures = new Map<
+  string,
+  { current: ImageCopy | null; base: ImageCopy | null }
+>();
+/** How often pictures were read in full, and how often found unchanged. */
+const pictureReads = { full: 0, unchanged: 0 };
 
 /** Lets tests change the fake disk and repository and answer dialogs. */
 const fixture = {
@@ -151,6 +158,13 @@ const fixture = {
   chooseFolder: (path: string | null) => void (nextFolder = path),
   /** Makes `path` open in another window, as far as this one can tell. */
   openElsewhere: (path: string) => void elsewhere.add(path),
+  /** Stores a picture: its copy on disk and its committed copy (null: none). */
+  setImage: (
+    path: string,
+    current: ImageCopy | null,
+    base: ImageCopy | null = null,
+  ) => void pictures.set(path, { current, base }),
+  pictureReads: () => ({ ...pictureReads }),
 };
 declare global {
   interface Window {
@@ -242,6 +256,17 @@ mockIPC(
           : { root, name: "Fixture", git: true, warning: null };
       case "read_changes":
         return snapshot();
+      case "read_images": {
+        const entry = pictures.get(path) ?? { current: null, base: null };
+        const base = input.basePath ? entry.base : null;
+        const stamp = JSON.stringify([entry.current, base]);
+        if (input.known === stamp) {
+          pictureReads.unchanged++;
+          return { stamp, unchanged: true, current: null, base: null };
+        }
+        pictureReads.full++;
+        return { stamp, unchanged: false, current: entry.current, base };
+      }
       case "list_files":
         return { paths: [...disk.keys()], truncated: listTruncated };
       case "read_document": {

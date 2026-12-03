@@ -1,6 +1,13 @@
-import { api, type FileData, type Stored } from "./api";
+import { api, type FileData, type Images, type Stored } from "./api";
 import { DocumentEditor, type DocumentMode } from "./document-editor";
 import { fileExtensions } from "./editor";
+import {
+  isRaster,
+  isSvg,
+  rasterPictures,
+  svgPictures,
+  type Pictures,
+} from "./image-view";
 import type { Workspace } from "./workspace";
 
 export interface DocumentHost {
@@ -24,6 +31,11 @@ export class DocumentSession {
   conflicted = false;
   loading = false;
   saving = false;
+  /** For a picture other than SVG: both copies as last read. Such files have no editor. */
+  images?: Images;
+  /** Whether an SVG shows as a picture rather than as text. */
+  picture = false;
+  private pictureCache?: { key: unknown[]; value: Pictures };
   /** The encoding the user picked for this file; unset means it is recognised. */
   private encoding: string | null = null;
   // Bumped to make in-flight reads for an earlier file or mount ignore their result.
@@ -52,6 +64,34 @@ export class DocumentSession {
     );
   }
 
+  /** What the picture view shows, when the open file is shown as a picture. */
+  get pictures(): Pictures | undefined {
+    const { file, images, path } = this;
+    const status = this.workspace.change(path)?.status;
+    if (images)
+      return this.cached([images, status], () =>
+        rasterPictures(path, images, status),
+      );
+    if (!this.picture || !file || !isSvg(path)) return undefined;
+    // The editor's text, so that unsaved edits show too.
+    const text = file.exists ? (this.editor?.text ?? file.text) : null;
+    return this.cached([text, file.base, status], () =>
+      svgPictures(this.name, text, file.base, status),
+    );
+  }
+
+  /** The pictures for `key`, made again only when the key changes: data URLs are large. */
+  private cached(key: unknown[], make: () => Pictures) {
+    const cache = this.pictureCache;
+    if (
+      !cache ||
+      cache.key.length !== key.length ||
+      cache.key.some((part, i) => part !== key[i])
+    )
+      this.pictureCache = { key, value: make() };
+    return this.pictureCache!.value;
+  }
+
   async canLeave() {
     return !this.dirty || this.host.confirmDiscard(this.name);
   }
@@ -64,16 +104,29 @@ export class DocumentSession {
     this.encoding = null;
     this.conflicted = false;
     this.loading = false;
+    this.images = undefined;
+    this.picture = false;
+    this.pictureCache = undefined;
+  }
+
+  /** Where the committed copy is, for a changed file in a Git project. */
+  private basePath(path: string) {
+    const change = this.workspace.change(path);
+    return this.workspace.project?.git &&
+      change?.status !== "A" &&
+      change?.status !== "N"
+      ? change?.oldPath || path
+      : null;
   }
 
   private read(path: string, encoding = this.encoding) {
     const project = this.workspace.project!;
-    const change = this.workspace.change(path);
-    const basePath =
-      project.git && change?.status !== "A" && change?.status !== "N"
-        ? change?.oldPath || path
-        : null;
-    return api.readDocument(project.root, path, basePath, encoding);
+    return api.readDocument(project.root, path, this.basePath(path), encoding);
+  }
+
+  private readImages(path: string, known: string | null) {
+    const project = this.workspace.project!;
+    return api.readImages(project.root, path, this.basePath(path), known);
   }
 
   /**
@@ -88,10 +141,16 @@ export class DocumentSession {
     this.loading = true;
     this.host.status();
     try {
-      const data = await this.read(path, null);
+      const images = isRaster(path)
+        ? await this.readImages(path, null)
+        : undefined;
+      const data = images ? pictureFile(images) : await this.read(path, null);
       if (id !== this.loadId || this.workspace.root !== root) return false;
       this.path = path;
       this.file = data;
+      this.images = images;
+      this.picture = false;
+      this.pictureCache = undefined;
       this.encoding = null;
       this.host.opened(path);
       this.conflicted = false;
@@ -163,6 +222,10 @@ export class DocumentSession {
     if (!this.path || !this.file || this.saving || this.loading) return;
     const path = this.path;
     const id = this.loadId;
+    if (this.images) {
+      await this.refreshImages(isCurrent, this.images.stamp);
+      return;
+    }
     const data = await this.read(path);
     if (
       !isCurrent() ||
@@ -187,6 +250,24 @@ export class DocumentSession {
       return;
     }
     await this.acceptDisk(data);
+  }
+
+  /** Reads a picture's copies again, unless their stamp is still `known`. */
+  private async refreshImages(isCurrent: () => boolean, known: string | null) {
+    const path = this.path;
+    const id = this.loadId;
+    const images = await this.readImages(path, known);
+    if (!isCurrent() || path !== this.path || id !== this.loadId) return;
+    if (!images.unchanged) {
+      this.images = images;
+      this.file = pictureFile(images);
+    }
+    if (!this.file?.exists && !this.workspace.change(path)) {
+      this.close();
+      this.host.tree();
+      return;
+    }
+    this.host.status();
   }
 
   async save() {
@@ -260,6 +341,10 @@ export class DocumentSession {
   async reload() {
     const id = this.loadId;
     const path = this.path;
+    if (this.images) {
+      await this.refreshImages(() => id === this.loadId, null);
+      return true;
+    }
     if (!(await this.canLeave()) || id !== this.loadId) return false;
     const data = await this.read(path);
     if (id !== this.loadId) return false;
@@ -269,10 +354,32 @@ export class DocumentSession {
 
   show(mode: DocumentMode) {
     if (!this.editor || !this.file) return;
+    this.picture = false;
     this.editor.show(mode, this.file.base ?? "");
     this.editor.focus();
     this.host.status();
   }
+
+  /** Shows an SVG as a picture: its committed copy beside the current text, draft included. */
+  showPicture() {
+    if (!this.editor || !isSvg(this.path)) return;
+    this.picture = true;
+    this.host.status();
+  }
+}
+
+/** The file state of a picture, which is never read as text. */
+function pictureFile(images: Images): FileData {
+  return {
+    text: null,
+    base: null,
+    exists: !!images.current,
+    binary: true,
+    tooLarge: false,
+    directory: false,
+    encoding: null,
+    bom: false,
+  };
 }
 
 /** How a file that was read as text is stored. */
