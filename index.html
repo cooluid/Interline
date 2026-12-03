@@ -213,6 +213,9 @@
             >
               取消
             </button>
+            <button id="fetch" class="foot-button" aria-label="获取" hidden>
+              <i data-icon="fetch"></i>
+            </button>
             <button id="pull" class="foot-button" aria-label="拉取" hidden>
               <i data-icon="pull"></i
               ><span id="behind" class="commit-count" aria-hidden="true"></span>
@@ -489,6 +492,14 @@
             </label>
             <p class="setting-hint" data-i18n="settings.language.hint">
               也会改变菜单和 Git 操作的提示语言。
+            </p>
+            <label class="setting-row">
+              <span data-i18n="settings.autoFetch">自动获取远程更新</span>
+              <input id="pref-auto-fetch" type="checkbox" class="switch" />
+            </label>
+            <p class="setting-hint" data-i18n="settings.autoFetch.hint">
+              打开项目、切回窗口时，以及每隔 5
+              分钟，在后台获取当前分支的远程更新。
             </p>
           </section>
           <section

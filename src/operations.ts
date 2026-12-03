@@ -3,13 +3,13 @@ import { t } from "./i18n";
 import type { DocumentSession } from "./document-session";
 import type { Workspace } from "./workspace";
 
-export type OperationKind = "commit" | "push" | "pull" | "discard";
+export type OperationKind = "commit" | "push" | "pull" | "fetch" | "discard";
 
 /** What the status bar says while an operation runs. */
 export const operationLabels = (kind: OperationKind) => t(`operation.${kind}`);
 
 /** Matches `cancelled()` in `src-tauri/src/repository.rs`, in both languages. */
-const CANCELLED = ["操作已取消", "Operation cancelled"];
+export const CANCELLED = ["操作已取消", "Operation cancelled"];
 
 export interface OperationHost {
   /** Redraws everything. */
@@ -45,7 +45,10 @@ export class Operations {
 
   /** Why the window cannot close right now, if it cannot. */
   get closeBlocker() {
-    return this.running ? t(`closeBlocked.${this.running}`) : undefined;
+    // A fetch only updates what the remote has; stopping it midway is harmless.
+    return this.running && this.running !== "fetch"
+      ? t(`closeBlocked.${this.running}`)
+      : undefined;
   }
 
   /** The open file's change, if it can be discarded. */
@@ -112,6 +115,10 @@ export class Operations {
 
   pull() {
     return this.run("pull", (root) => api.pullBranch(root));
+  }
+
+  fetch() {
+    return this.run("fetch", (root) => api.fetchRemote(root));
   }
 
   async discard() {

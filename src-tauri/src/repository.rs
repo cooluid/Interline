@@ -109,8 +109,13 @@ impl<'a> Repo<'a> {
     }
 
     /// Settings for commands that talk to a remote and must fail instead of prompting.
-    fn network_env(&self) -> Result<Vec<(&'static str, OsString)>, String> {
+    /// In the background, credential helpers and SSH must not open windows either.
+    fn network_env(&self, background: bool) -> Result<Vec<(&'static str, OsString)>, String> {
         let mut env = vec![("GIT_MERGE_AUTOEDIT", OsString::from("no"))];
+        if background {
+            env.push(("GCM_INTERACTIVE", OsString::from("never")));
+            env.push(("SSH_ASKPASS_REQUIRE", OsString::from("never")));
+        }
         let custom_ssh = std::env::var_os("GIT_SSH_COMMAND").is_some()
             || std::env::var_os("GIT_SSH").is_some()
             || self
@@ -123,7 +128,11 @@ impl<'a> Repo<'a> {
     }
 
     fn network(&self, action: &str, args: &[&str]) -> Result<(), String> {
-        let owned = self.network_env()?;
+        self.network_as(action, args, false)
+    }
+
+    fn network_as(&self, action: &str, args: &[&str], background: bool) -> Result<(), String> {
+        let owned = self.network_env(background)?;
         let env: Vec<(&str, &OsStr)> = owned.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
         self.check(action, args, None, &env).map(drop)
     }
@@ -757,6 +766,135 @@ pub fn pull(repo: &Repo) -> Result<(), String> {
     repo.network(action, &["pull", "--ff-only", "--no-rebase"])
 }
 
+/// The remote a fetch reads: the upstream's, or the one a first push would publish to.
+fn fetch_remote(repo: &Repo, action: &str) -> Result<String, String> {
+    if let Some(branch) = repo.value(&["symbolic-ref", "--short", "-q", "HEAD"])? {
+        if let Some((remote, _)) = repo.upstream(&branch)? {
+            return Ok(remote);
+        }
+    }
+    let names = repo.check(action, &["remote"], None, &[])?;
+    workspace::publish_remote(&names).map_err(|reason| {
+        tr!(
+            format!("{action}失败：{reason}"),
+            format!("{action} failed: {reason}")
+        )
+    })
+}
+
+/// Fetches the current branch's remote, dropping branches deleted there. Started by the
+/// user, it runs as `git fetch` on the command line would.
+pub fn fetch(repo: &Repo) -> Result<(), String> {
+    let action = tr!("获取", "Fetch");
+    let remote = fetch_remote(repo, action)?;
+    repo.network(action, &["fetch", "--prune", &remote])
+}
+
+/// Settings in a repository's own config that make Git run programs, or reach places other
+/// than the network, when it fetches. A fetch the app starts by itself stays away from them:
+/// the repository may have come from anywhere.
+fn runs_programs(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    matches!(
+        key.as_str(),
+        "core.sshcommand" | "core.askpass" | "core.gitproxy" | "core.fsmonitor"
+    ) || ["credential.", "include.", "includeif.", "url.", "protocol."]
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
+        || (key.starts_with("remote.")
+            && [".uploadpack", ".receivepack", ".vcs", ".proxy"]
+                .iter()
+                .any(|suffix| key.ends_with(suffix)))
+}
+
+/// Whether a remote URL goes over the network: http(s), SSH or the Git protocol, not a local
+/// path, `file://` or a remote helper (`ext::…`, `other::…`).
+fn network_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if [
+        "https://",
+        "http://",
+        "ssh://",
+        "git://",
+        "git+ssh://",
+        "ssh+git://",
+    ]
+    .iter()
+    .any(|scheme| lower.starts_with(scheme))
+    {
+        return true;
+    }
+    // The scp-like form, `user@host:path`.
+    match url.split_once(':') {
+        Some((host, path)) => {
+            host.len() > 1
+                && !host.contains(['/', '\\'])
+                && !path.starts_with("//")
+                && !path.starts_with(':')
+        }
+        None => false,
+    }
+}
+
+/// Why a fetch the app starts by itself must not run in this repository, if it must not.
+pub fn background_refusal(repo: &Repo) -> Result<Option<String>, String> {
+    let refusal = || {
+        Some(
+            tr!(
+                "这个仓库的设置会让 Git 运行其他程序或读取本机路径，为安全起见不自动获取。可以手动获取。",
+                "This repository's settings would have Git run other programs or read local paths, so it isn't fetched automatically. You can still fetch by hand."
+            )
+            .to_owned(),
+        )
+    };
+    // `--local` alone does not follow includes, so an include shows up as a key here.
+    let keys = repo.run(&["config", "--local", "--name-only", "--list"], None, &[])?;
+    if String::from_utf8_lossy(&keys.stdout)
+        .lines()
+        .any(runs_programs)
+    {
+        return Ok(refusal());
+    }
+    let action = tr!("自动获取", "Background fetch");
+    let remote = fetch_remote(repo, action)?;
+    let url = repo.value(&["config", "--get", &format!("remote.{remote}.url")])?;
+    Ok(if url.as_deref().is_some_and(network_url) {
+        None
+    } else {
+        refusal()
+    })
+}
+
+/// A fetch the app starts by itself, to keep the counts of commits to pull current. Only
+/// network transports are allowed, whatever the configuration says, and nothing may prompt.
+pub fn fetch_in_background(repo: &Repo) -> Result<(), String> {
+    if let Some(reason) = background_refusal(repo)? {
+        return Err(reason);
+    }
+    let action = tr!("自动获取", "Background fetch");
+    let remote = fetch_remote(repo, action)?;
+    repo.network_as(
+        action,
+        &[
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "protocol.https.allow=always",
+            "-c",
+            "protocol.http.allow=always",
+            "-c",
+            "protocol.ssh.allow=always",
+            "-c",
+            "protocol.git.allow=always",
+            "fetch",
+            "--prune",
+            "--quiet",
+            &remote,
+        ],
+        true,
+    )
+}
+
 /// Restores one changed file to HEAD. The current work-tree copy goes to `trash` first,
 /// so a mistaken discard can be undone from there.
 pub fn discard(
@@ -1212,6 +1350,63 @@ mod tests {
         assert_eq!(snapshot.upstream.as_deref(), Some("origin/topic"));
         assert_eq!(snapshot.publication, None);
         assert_eq!(snapshot.ahead, 0);
+    }
+
+    #[test]
+    fn fetches_new_commits_and_records_when() {
+        let (_f, mine, other) = remote_pair();
+        change_and_commit(&other, "b.txt", "theirs\n");
+        git(&other, &["push", "-q"]);
+        let before = workspace::snapshot(&mine, true).unwrap();
+        assert_eq!(before.behind, 0);
+        with_repo(&mine, fetch).unwrap();
+        let after = workspace::snapshot(&mine, true).unwrap();
+        assert_eq!(after.behind, 1);
+        assert!(after.fetched_at.is_some());
+        assert!(after.fetched_at >= before.fetched_at);
+    }
+
+    #[test]
+    fn background_fetch_stays_away_from_local_remotes_and_risky_settings() {
+        let (_f, mine, _other) = remote_pair();
+        // The test remote is a local folder, which only a fetch by hand may read.
+        let refused = with_repo(&mine, fetch_in_background).unwrap_err();
+        assert!(refused.contains("自动获取") || refused.contains("automatically"));
+        git(
+            &mine,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://example.invalid/r.git",
+            ],
+        );
+        assert_eq!(with_repo(&mine, background_refusal).unwrap(), None);
+        git(&mine, &["config", "core.sshCommand", "touch /tmp/owned"]);
+        assert!(with_repo(&mine, background_refusal).unwrap().is_some());
+        git(&mine, &["config", "--unset", "core.sshCommand"]);
+        git(&mine, &["config", "include.path", "elsewhere"]);
+        assert!(with_repo(&mine, background_refusal).unwrap().is_some());
+
+        for url in [
+            "https://github.com/a/b.git",
+            "git@github.com:a/b.git",
+            "ssh://git@host/a.git",
+            "git://host/a.git",
+        ] {
+            assert!(network_url(url), "{url}");
+        }
+        for url in [
+            "/srv/repo.git",
+            "../repo",
+            "file:///srv/repo.git",
+            "ext::sh -c touch% /tmp/owned",
+            "fd::3",
+            "C:\\repos\\a",
+            "C:/repos/a",
+        ] {
+            assert!(!network_url(url), "{url}");
+        }
     }
 
     #[test]

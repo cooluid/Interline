@@ -539,6 +539,20 @@ footer {
 .commit-count:empty {
   display: none;
 }
+.foot-button.spinning svg {
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .foot-button.spinning svg {
+    animation: none;
+    opacity: 0.5;
+  }
+}
 .foot-button:hover:not(:disabled) {
   background: var(--line);
 }

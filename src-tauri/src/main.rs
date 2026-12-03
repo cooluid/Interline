@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, Emitter, EventTarget, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent,
 };
@@ -42,11 +43,17 @@ struct OpenProject {
 }
 
 /// What one window has open. Each window works on its own project.
+/// A Git operation in progress, and whether the app started it by itself.
+struct Running {
+    cancel: Arc<AtomicBool>,
+    background: bool,
+}
+
 #[derive(Default)]
 struct WindowState {
     project: Mutex<Option<OpenProject>>,
-    /// Cancellation flag of the Git operation in progress; at most one runs at a time.
-    operation: Mutex<Option<Arc<AtomicBool>>>,
+    /// The Git operation in progress; at most one runs at a time.
+    operation: Mutex<Option<Running>>,
     /// The folder a window opened for a project shows first.
     pending: Mutex<Option<String>>,
 }
@@ -175,13 +182,58 @@ async fn blocking<T: Send + 'static>(
         })?
 }
 
-/// Runs a user-started Git operation that `cancel_operation` can stop.
-async fn operation<T: Send + 'static>(
+fn another_running() -> String {
+    tr!(
+        "另一个 Git 操作还没有完成",
+        "Another Git operation is still running"
+    )
+    .into()
+}
+
+/// How long a fetch the app started by itself may take before it gives up.
+const BACKGROUND_LIMIT: Duration = Duration::from_secs(90);
+
+/// Takes the window's operation slot. A user's operation stops a background one and waits
+/// for it; a background one gives way (None) to anything already running.
+async fn claim(state: &WindowState, background: bool) -> Result<Option<Arc<AtomicBool>>, String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        {
+            let mut running = state.operation.lock().map_err(|_| broken_state())?;
+            match running.as_ref() {
+                None => {
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    *running = Some(Running {
+                        cancel: cancel.clone(),
+                        background,
+                    });
+                    return Ok(Some(cancel));
+                }
+                Some(_) if background => return Ok(None),
+                Some(other) if other.background => other.cancel.store(true, Ordering::Relaxed),
+                Some(_) => return Err(another_running()),
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(another_running());
+        }
+        blocking(|| {
+            std::thread::sleep(Duration::from_millis(30));
+            Ok(())
+        })
+        .await?;
+    }
+}
+
+/// Runs a Git operation that `cancel_operation` can stop. Resolves to None when it was a
+/// background one and something else was running.
+async fn run_operation<T: Send + 'static>(
     window: &tauri::Window,
     state: &Session,
     root: &str,
+    background: bool,
     job: impl FnOnce(&Repo) -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
+) -> Result<Option<T>, String> {
     let state = state.window(window.label())?;
     let (dir, git) = state.current(root)?;
     if !git {
@@ -191,23 +243,33 @@ async fn operation<T: Send + 'static>(
         )
         .into());
     }
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut running = state.operation.lock().map_err(|_| broken_state())?;
-        if running.is_some() {
-            return Err(tr!(
-                "另一个 Git 操作还没有完成",
-                "Another Git operation is still running"
-            )
-            .into());
-        }
-        *running = Some(cancel.clone());
+    let Some(cancel) = claim(&state, background).await? else {
+        return Ok(None);
+    };
+    if background {
+        let limit = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(BACKGROUND_LIMIT);
+            limit.store(true, Ordering::Relaxed);
+        });
     }
     let result = blocking(move || job(&Repo::new(&dir, &cancel))).await;
     if let Ok(mut running) = state.operation.lock() {
         *running = None;
     }
-    result
+    result.map(Some)
+}
+
+/// Runs a user-started Git operation that `cancel_operation` can stop.
+async fn operation<T: Send + 'static>(
+    window: &tauri::Window,
+    state: &Session,
+    root: &str,
+    job: impl FnOnce(&Repo) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    run_operation(window, state, root, false, job)
+        .await?
+        .ok_or_else(another_running)
 }
 
 /// Opens a project in the calling window. Resolves to null when another window already has
@@ -403,6 +465,34 @@ async fn push_branch(
 }
 
 #[tauri::command]
+async fn fetch_remote(
+    root: String,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<(), String> {
+    operation(&window, &state, &root, repository::fetch).await
+}
+
+/// A fetch the app starts by itself. Resolves to false when it did not run because another
+/// Git operation was running.
+#[tauri::command]
+async fn fetch_in_background(
+    root: String,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<bool, String> {
+    Ok(run_operation(
+        &window,
+        &state,
+        &root,
+        true,
+        repository::fetch_in_background,
+    )
+    .await?
+    .is_some())
+}
+
+#[tauri::command]
 async fn pull_branch(
     root: String,
     window: tauri::Window,
@@ -427,8 +517,8 @@ async fn discard_change(
 #[tauri::command]
 fn cancel_operation(window: tauri::Window, state: State<'_, Session>) -> Result<(), String> {
     let state = state.window(window.label())?;
-    if let Some(cancel) = state.operation.lock().map_err(|_| broken_state())?.as_ref() {
-        cancel.store(true, Ordering::Relaxed);
+    if let Some(running) = state.operation.lock().map_err(|_| broken_state())?.as_ref() {
+        running.cancel.store(true, Ordering::Relaxed);
     }
     Ok(())
 }
@@ -503,6 +593,8 @@ fn main() {
             commit_changes,
             push_branch,
             pull_branch,
+            fetch_remote,
+            fetch_in_background,
             discard_change,
             cancel_operation,
             system_locale,
@@ -539,6 +631,29 @@ mod tests {
             root: root.to_path_buf(),
             git: false,
             _watcher: watcher,
+        });
+    }
+
+    #[test]
+    fn a_users_operation_stops_a_background_one_and_takes_over() {
+        let state = Arc::new(WindowState::default());
+        tauri::async_runtime::block_on(async {
+            let background = claim(&state, true).await.unwrap().unwrap();
+            // Another background operation gives way instead of waiting.
+            assert!(claim(&state, true).await.unwrap().is_none());
+            // The background one ends once it sees it was cancelled.
+            let running = state.clone();
+            let watcher = std::thread::spawn(move || {
+                while !background.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                *running.operation.lock().unwrap() = None;
+            });
+            let mine = claim(&state, false).await.unwrap().unwrap();
+            watcher.join().unwrap();
+            assert!(!mine.load(Ordering::Relaxed));
+            // A user's operation is not stopped for another one.
+            assert!(claim(&state, false).await.is_err());
         });
     }
 

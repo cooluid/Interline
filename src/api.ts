@@ -23,6 +23,8 @@ export interface Snapshot {
   ahead: number;
   behind: number;
   changes: Record<string, Change>;
+  /** When the repository last fetched (by the app or not), in ms since 1970. */
+  fetchedAt: number | null;
 }
 export interface FileData {
   text: string | null;
@@ -84,6 +86,7 @@ export const emptySnapshot = (): Snapshot => ({
   ahead: 0,
   behind: 0,
   changes: {},
+  fetchedAt: null,
 });
 
 export interface ModelSettings {
@@ -150,6 +153,10 @@ export const api = {
     invoke<string | null>("commit_changes", { root, paths, message }),
   pushBranch: (root: string) => invoke<void>("push_branch", { root }),
   pullBranch: (root: string) => invoke<void>("pull_branch", { root }),
+  fetchRemote: (root: string) => invoke<void>("fetch_remote", { root }),
+  /** Resolves to false when it gave way to another Git operation. */
+  fetchInBackground: (root: string) =>
+    invoke<boolean>("fetch_in_background", { root }),
   discardChange: (root: string, path: string) =>
     invoke<void>("discard_change", { root, path }),
   cancelOperation: () => invoke<void>("cancel_operation"),

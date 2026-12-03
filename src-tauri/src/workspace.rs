@@ -71,6 +71,9 @@ pub struct Snapshot {
     pub ahead: u32,
     pub behind: u32,
     pub changes: BTreeMap<String, Change>,
+    /// When the repository last fetched, in milliseconds since 1970, by the app or not.
+    #[serde(rename = "fetchedAt")]
+    pub fetched_at: Option<u64>,
 }
 
 fn parse_branch(header: &str, into: &mut Snapshot) {
@@ -408,7 +411,29 @@ pub fn snapshot(root: &Path, is_git: bool) -> Result<Snapshot, String> {
             Err(reason) => Publication::Blocked(reason.into()),
         });
     }
+    snapshot.fetched_at = fetch_time(root);
     Ok(snapshot)
+}
+
+/// The repository's Git folder: `.git`, or where a `.git` file (worktree, submodule) points.
+fn git_folder(root: &Path) -> Option<PathBuf> {
+    let dot = root.join(".git");
+    if dot.is_dir() {
+        return Some(dot);
+    }
+    let link = fs::read_to_string(&dot).ok()?;
+    let target = link.strip_prefix("gitdir:")?.trim();
+    Some(root.join(target))
+}
+
+/// When `FETCH_HEAD` was last written, which every fetch and pull does.
+fn fetch_time(root: &Path) -> Option<u64> {
+    let modified = fs::metadata(git_folder(root)?.join("FETCH_HEAD"))
+        .ok()?
+        .modified()
+        .ok()?;
+    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
 }
 
 /// At most this many files are listed for a folder that is not a Git repository, so that

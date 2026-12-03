@@ -73,7 +73,14 @@ const branch: Omit<Snapshot, "changes"> = {
   publication: null,
   ahead: 0,
   behind: 0,
+  fetchedAt: null,
 };
+/** Commits the remote has that the next fetch brings in; null leaves the count alone. */
+let remoteCommits: number | null = options.has("remote")
+  ? Number(options.get("remote"))
+  : null;
+/** How many fetches the app started by itself. */
+let backgroundFetches = 0;
 let modelSettings: ModelSettings | null = options.has("model")
   ? {
       provider: "custom",
@@ -170,6 +177,9 @@ const fixture = {
     base: ImageCopy | null = null,
   ) => void pictures.set(path, { current, base }),
   pictureReads: () => ({ ...pictureReads }),
+  /** Gives the remote `count` commits that the next fetch brings in. */
+  setRemoteCommits: (count: number) => void (remoteCommits = count),
+  backgroundFetches: () => backgroundFetches,
   /** Stores a file that is not text, by its sizes (null: no such copy). */
   setBinary: (
     path: string,
@@ -215,7 +225,7 @@ mockIPC(
     const input = args as Record<string, unknown>;
     const path = input.path as string;
     if (
-      !/^(read_|list_|open_project|window_start|plugin:event|plugin:app|system_locale|set_locale)/.test(
+      !/^(read_|list_|open_project|window_start|fetch_in_background|plugin:event|plugin:app|system_locale|set_locale)/.test(
         command,
       )
     )
@@ -387,6 +397,14 @@ mockIPC(
           }
           branch.ahead = 0;
         });
+      case "fetch_remote":
+      case "fetch_in_background": {
+        if (command === "fetch_in_background") backgroundFetches++;
+        return operation(command, () => {
+          if (remoteCommits !== null) branch.behind = remoteCommits;
+          branch.fetchedAt = Date.now();
+        }).then(() => (command === "fetch_remote" ? null : true));
+      }
       case "pull_branch":
         return operation(command, () => void (branch.behind = 0));
       case "discard_change":

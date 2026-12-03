@@ -29,6 +29,7 @@ import {
 } from "./project-menu";
 import { QuickOpen } from "./quick-open";
 import { imageType } from "./image-view";
+import { AutoFetch } from "./auto-fetch";
 import { forgetProject, onRecentChange, rememberProject } from "./recent";
 import { SettingsDialog } from "./settings-dialog";
 import { describeSidebar, setUpSidebar, toggleSidebar } from "./sidebar";
@@ -89,6 +90,10 @@ const operations = new Operations(workspace, doc, {
   notify: (message) => showError(message),
   trashName: () => t(isMac ? "trash.mac" : "trash.other"),
 });
+const autoFetch = new AutoFetch(workspace, operations, {
+  refresh: () => refresh(),
+  render: () => view.status(),
+});
 const settingsDialog = new SettingsDialog(getVersion);
 const assistant = new CommitAssistant(
   workspace,
@@ -99,6 +104,10 @@ const assistant = new CommitAssistant(
 const view: View = new View(workspace, doc, operations, {
   renderAssistant: () => assistant.render(),
   select: (path) => run(() => doc.select(path)),
+  backgroundFetch: () => ({
+    running: autoFetch.running,
+    failure: autoFetch.failure,
+  }),
   reveal: (path) =>
     run(async () => {
       if (workspace.root) await api.revealFile(workspace.root, path);
@@ -240,6 +249,7 @@ async function activate(folder: string) {
   const first = Object.keys(workspace.snapshot.changes)[0];
   if (workspace.scope === "changes" && first && !doc.path)
     await doc.select(first);
+  void autoFetch.maybe();
 }
 
 let choosing = false;
@@ -316,6 +326,9 @@ for (const id of ["files", "browse"])
 button("save").onclick = () => run(save);
 button("discard").onclick = () => run(() => operations.discard());
 button("pull").onclick = () => run(() => operations.pull());
+button("fetch").onclick = () => run(() => operations.fetch());
+// The tooltip says how long ago the last fetch was, which changes as time passes.
+button("fetch").onpointerenter = () => view.describeFetch();
 button("push").onclick = () => run(() => operations.push());
 button("cancel-operation").onclick = () => run(() => operations.cancel());
 el("commit-panel").onsubmit = (event) => {
@@ -434,6 +447,7 @@ onPreferencesChange((next, previous) => {
   if (next.wrap !== previous.wrap || next.tabSize !== previous.tabSize)
     editorSettingsChanged();
   if (next.changesView !== previous.changesView) view.tree();
+  if (next.autoFetch && !previous.autoFetch) void autoFetch.maybe();
   if (
     next.sidebarHidden !== previous.sidebarHidden ||
     next.sidebarWidth !== previous.sidebarWidth
@@ -468,7 +482,9 @@ async function start() {
     }
   });
   window.addEventListener("focus", () => {
-    if (workspace.project) queueRefresh();
+    if (!workspace.project) return;
+    queueRefresh();
+    void autoFetch.maybe();
   });
   renderWelcomeRecent(projectActions);
   // The main window reopens the last project; other windows open theirs, or start empty.

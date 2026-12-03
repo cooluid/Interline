@@ -19,6 +19,8 @@ export interface Preferences {
   /** Sidebar width in CSS pixels; null keeps the width that follows the window. */
   sidebarWidth: number | null;
   sidebarHidden: boolean;
+  /** Fetch the branch's remote in the background. */
+  autoFetch: boolean;
 }
 
 export const SIDEBAR_MIN = 200;
@@ -42,6 +44,7 @@ const defaults: Preferences = {
   changesView: "list",
   sidebarWidth: null,
   sidebarHidden: false,
+  autoFetch: true,
 };
 
 function load(): Preferences {
@@ -77,6 +80,7 @@ function load(): Preferences {
         ? saved.sidebarWidth
         : null,
     sidebarHidden: saved.sidebarHidden === true,
+    autoFetch: saved.autoFetch !== false,
   };
 }
 

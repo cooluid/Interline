@@ -8,10 +8,13 @@ import { FileTree } from "./tree";
 import { ImageView } from "./image-view";
 import { FileInfoView, fileKind, type FileInfo } from "./file-info";
 import { MarkdownView, type MarkdownHost } from "./markdown-view";
+import { canFetch } from "./auto-fetch";
 import type { Workspace } from "./workspace";
 
 export interface ViewActions extends MarkdownHost {
   select(path: string): void;
+  /** Whether a background fetch is running, and why the last one failed. */
+  backgroundFetch(): { running: boolean; failure: string };
   /** Shows a project file in the Finder. */
   reveal(path: string): void;
   toggle(path: string): void;
@@ -86,6 +89,24 @@ function label(id: string, text: string) {
   const target = button(id);
   target.title = text;
   target.setAttribute("aria-label", text);
+}
+
+/** When the repository last fetched, as "last fetched 5 minutes ago". */
+function fetchedWhen(at: number | null) {
+  if (!at) return t("fetch.never");
+  const seconds = Math.round((Date.now() - at) / 1000);
+  if (seconds < 60) return t("fetch.last", { time: t("fetch.justNow") });
+  const format = new Intl.RelativeTimeFormat(currentLocale(), {
+    numeric: "auto",
+  });
+  const minutes = Math.round(seconds / 60);
+  const time =
+    minutes < 60
+      ? format.format(-minutes, "minute")
+      : minutes < 24 * 60
+        ? format.format(-Math.round(minutes / 60), "hour")
+        : format.format(-Math.round(minutes / (24 * 60)), "day");
+  return t("fetch.last", { time });
 }
 
 /** Keep counts inside their corresponding controls. Tooltips retain the exact count. */
@@ -280,6 +301,16 @@ export class View {
     label("preview-mode", text);
   }
 
+  /** The fetch button's tooltip, with how long ago the last fetch was. */
+  describeFetch() {
+    const failure = this.actions.backgroundFetch().failure;
+    const when = fetchedWhen(this.workspace.snapshot.fetchedAt);
+    label(
+      "fetch",
+      t("fetch.title", { when }) + (failure ? "\n" + failure : ""),
+    );
+  }
+
   /** The commit panel and the branch bar. */
   private git() {
     const { workspace, operations } = this;
@@ -321,6 +352,13 @@ export class View {
         ? t("branch.detachedHint")
         : branch.textContent;
     renderBranchActions(snapshot, repository, busy);
+    const fetch = button("fetch");
+    const background = this.actions.backgroundFetch();
+    fetch.hidden = !canFetch(snapshot, repository);
+    const fetching = operations.running === "fetch" || background.running;
+    fetch.classList.toggle("spinning", fetching);
+    fetch.disabled = busy || background.running;
+    this.describeFetch();
     const cancel = button("cancel-operation");
     cancel.hidden = !operations.cancellable;
     cancel.disabled = operations.cancelling;
