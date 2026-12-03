@@ -1,6 +1,15 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { Change, ImageCopy, ModelSettings, Snapshot } from "../src/api";
+import type {
+  Change,
+  Commit,
+  CommitFile,
+  CommitPath,
+  ImageCopy,
+  ModelSettings,
+  Snapshot,
+} from "../src/api";
+import { BLUE, RED } from "./pictures";
 
 const root = "/interline-test";
 const options = new URLSearchParams(location.search);
@@ -79,6 +88,64 @@ const branch: Omit<Snapshot, "changes"> = {
 let remoteCommits: number | null = options.has("remote")
   ? Number(options.get("remote"))
   : null;
+/** The branch's history, newest first: 260 commits, so that it reads in pages. */
+const hashOf = (n: number) => n.toString(16).padStart(40, "0");
+const history: Commit[] = Array.from({ length: 260 }, (_, i) => ({
+  hash: hashOf(1000 + i),
+  short: hashOf(1000 + i).slice(-7),
+  parents: i === 259 ? [] : [hashOf(1001 + i)],
+  author: i % 2 ? "Grace" : "Ada",
+  email: i % 2 ? "grace@example.invalid" : "ada@example.invalid",
+  time: Math.floor(Date.parse("2026-12-01T10:00:00Z") / 1000) - i * 3600,
+  subject: i === 0 ? "Add the history view" : `Commit ${260 - i}`,
+  refs: i === 0 ? ["main"] : i === 1 ? ["origin/main", "tag: v1.0"] : [],
+  unpushed: i === 0,
+}));
+/** The files every commit but the first changed, as `git diff-tree` lists them. */
+const commitFiles: CommitFile[] = [
+  { path: "art/logo.png", oldPath: null, status: "M" },
+  { path: "bin/tool", oldPath: null, status: "M" },
+  { path: "docs/new.md", oldPath: null, status: "A" },
+  { path: "old.txt", oldPath: null, status: "D" },
+  { path: "src/app.ts", oldPath: null, status: "M" },
+  { path: "src/renamed.ts", oldPath: "src/original.ts", status: "R" },
+];
+function commitDocument(file: CommitPath) {
+  const plain = (text: string | null, base: string | null) => ({
+    text,
+    base: file.parent ? base : null,
+    exists: text !== null,
+    binary: false,
+    tooLarge: false,
+    directory: false,
+    encoding: text === null ? null : "UTF-8",
+    bom: false,
+  });
+  switch (file.path) {
+    case "src/app.ts":
+      return plain(
+        "const answer = 42;\nexport { answer };\n",
+        "const answer = 41;\n",
+      );
+    case "docs/new.md":
+      return plain("# New\n", null);
+    case "old.txt":
+      return plain(null, "gone\n");
+    case "src/renamed.ts":
+      return plain("export {};\n", "export {};\n");
+    case "bin/tool":
+      return {
+        ...plain(null, null),
+        exists: true,
+        binary: true,
+        size: 2048,
+        baseSize: file.parent ? 1024 : null,
+      };
+    default:
+      return plain("# Readme\n", null);
+  }
+}
+
 /** How many fetches the app started by itself. */
 let backgroundFetches = 0;
 let modelSettings: ModelSettings | null = options.has("model")
@@ -384,7 +451,47 @@ mockIPC(
           for (const committed of input.paths as string[])
             delete changes[committed];
           branch.ahead++;
+          const top = history[0];
+          history.unshift({
+            ...top,
+            hash: hashOf(5000 + history.length),
+            short: hashOf(5000 + history.length).slice(-7),
+            parents: [top.hash],
+            time: Math.floor(Date.now() / 1000),
+            subject: (input.message as string).split("\n")[0],
+            refs: ["main"],
+          });
+          top.refs = [];
         });
+      case "read_log": {
+        const skip = input.skip as number;
+        const limit = input.limit as number;
+        return {
+          commits: history.slice(skip, skip + limit),
+          more: skip + limit < history.length,
+        };
+      }
+      case "read_commit": {
+        const commit = history.find((entry) => entry.hash === input.hash);
+        if (!commit) throw "读取提交失败：没有这个提交";
+        const root = !commit.parents.length;
+        return {
+          message: `${commit.subject}\n\nWhy ${commit.subject.toLowerCase()}.`,
+          parent: commit.parents[0] ?? null,
+          files: root
+            ? [{ path: "README.md", oldPath: null, status: "A" }]
+            : commitFiles,
+        };
+      }
+      case "read_commit_document":
+        return commitDocument(input.file as CommitPath);
+      case "read_commit_images":
+        return {
+          stamp: (input.file as CommitPath).hash,
+          unchanged: false,
+          current: BLUE,
+          base: RED,
+        };
       case "push_branch":
         return operation(command, () => {
           if (

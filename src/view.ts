@@ -9,10 +9,17 @@ import { ImageView } from "./image-view";
 import { FileInfoView, fileKind, type FileInfo } from "./file-info";
 import { MarkdownView, type MarkdownHost } from "./markdown-view";
 import { canFetch } from "./auto-fetch";
+import { relativeTime } from "./time";
+import { CommitList } from "./commit-list";
+import { HistoryView } from "./history-view";
+import type { History } from "./history";
 import type { Workspace } from "./workspace";
 
 export interface ViewActions extends MarkdownHost {
   select(path: string): void;
+  selectCommit(hash: string): void;
+  moreCommits(): void;
+  selectCommitFile(path: string): void;
   /** Whether a background fetch is running, and why the last one failed. */
   backgroundFetch(): { running: boolean; failure: string };
   /** Shows a project file in the Finder. */
@@ -74,7 +81,13 @@ function fileInfo(
   };
 }
 
-function treeMessage(workspace: Workspace) {
+function treeMessage(workspace: Workspace, commits: History) {
+  if (workspace.scope === "history")
+    return commits.commits.length
+      ? ""
+      : commits.loading
+        ? t("history.loading")
+        : t("history.empty");
   if (workspace.scope === "files" && workspace.filesTruncated)
     return t("tree.truncated", {
       count: FILE_LIST_LIMIT.toLocaleString(currentLocale()),
@@ -93,20 +106,7 @@ function label(id: string, text: string) {
 
 /** When the repository last fetched, as "last fetched 5 minutes ago". */
 function fetchedWhen(at: number | null) {
-  if (!at) return t("fetch.never");
-  const seconds = Math.round((Date.now() - at) / 1000);
-  if (seconds < 60) return t("fetch.last", { time: t("fetch.justNow") });
-  const format = new Intl.RelativeTimeFormat(currentLocale(), {
-    numeric: "auto",
-  });
-  const minutes = Math.round(seconds / 60);
-  const time =
-    minutes < 60
-      ? format.format(-minutes, "minute")
-      : minutes < 24 * 60
-        ? format.format(-Math.round(minutes / 60), "hour")
-        : format.format(-Math.round(minutes / (24 * 60)), "day");
-  return t("fetch.last", { time });
+  return at ? t("fetch.last", { time: relativeTime(at) }) : t("fetch.never");
 }
 
 /** Keep counts inside their corresponding controls. Tooltips retain the exact count. */
@@ -175,6 +175,8 @@ export class View {
   readonly imageView = new ImageView(el("image-view"));
   readonly fileInfo: FileInfoView;
   readonly markdownView: MarkdownView;
+  readonly commitList: CommitList;
+  readonly historyView: HistoryView;
   private previewKind?: string;
 
   constructor(
@@ -182,7 +184,21 @@ export class View {
     private readonly doc: DocumentSession,
     private readonly operations: Operations,
     private readonly actions: ViewActions,
+    private readonly commits: History,
   ) {
+    this.commitList = new CommitList(el("commit-list"), el("tree-area"), {
+      select: actions.selectCommit,
+      more: actions.moreCommits,
+    });
+    this.historyView = new HistoryView({
+      selectFile: actions.selectCommitFile,
+      toggle: (path) => {
+        const toggled = workspace.toggled.history;
+        if (!toggled.delete(path)) toggled.add(path);
+        this.history();
+        this.historyView.files.focus(path);
+      },
+    });
     this.fileInfo = new FileInfoView(el("file-info"), actions.reveal);
     this.markdownView = new MarkdownView(el("markdown-view"), actions);
   }
@@ -211,7 +227,8 @@ export class View {
     this.fileInfo.show(info);
 
     const discardable = operations.discardable;
-    el("file-tools").hidden = !editor && !discardable;
+    const history = workspace.scope === "history";
+    el("file-tools").hidden = history || (!editor && !discardable);
     el("view-modes").hidden = !editor;
     button("save").hidden = !editor;
     button("save").disabled =
@@ -226,7 +243,12 @@ export class View {
           ? t("discard.deleteNew")
           : t("discard.changes"),
     );
-    el("status").textContent = statusText(workspace, doc, operations);
+    el("status").textContent =
+      history && !operations.running
+        ? this.commits.loading
+          ? t("history.loading")
+          : t("history.status")
+        : statusText(workspace, doc, operations);
     el("status").previousElementSibling!.classList.toggle(
       "unsaved",
       dirty || doc.conflicted || !!operations.running,
@@ -273,7 +295,8 @@ export class View {
     el<HTMLOptGroupElement>("encoding-convert").disabled =
       !editor || !file?.encoding || doc.conflicted;
 
-    if (editor && doc.path && !doc.preview) {
+    if (history) picker.hidden = true;
+    if (editor && doc.path && !doc.preview && !history) {
       const { line, column, selections } = editor.cursor;
       el("cursor").textContent =
         t("status.cursor", { line, column }) +
@@ -299,6 +322,25 @@ export class View {
       caption,
     );
     label("preview-mode", text);
+  }
+
+  /** The commit list and the chosen commit, in the history scope. */
+  history() {
+    const { commits } = this;
+    if (this.workspace.scope !== "history") return;
+    el("tree-message").textContent = treeMessage(this.workspace, commits);
+    this.commitList.render(commits.commits, commits.selected, commits.more);
+    el("history-empty-text").textContent = commits.commits.length
+      ? t("history.choose")
+      : commits.loading
+        ? t("history.loading")
+        : t("history.empty");
+    this.historyView.render(
+      commits.commit,
+      commits.details,
+      commits.file,
+      this.workspace.toggled.history,
+    );
   }
 
   /** The fetch button's tooltip, with how long ago the last fetch was. */
@@ -372,8 +414,12 @@ export class View {
     el("total").textContent = String(Object.keys(snapshot.changes).length);
     el("changes").classList.toggle("active", scope === "changes");
     el("files").classList.toggle("active", scope === "files");
+    el("history").classList.toggle("active", scope === "history");
     button("changes").disabled = !project?.git;
     button("files").disabled = !project;
+    button("history").disabled = !project?.git;
+    el("tree").hidden = scope === "history";
+    el("commit-list").hidden = scope !== "history";
     const listView = preferences().changesView === "list";
     const viewToggle = button("changes-view");
     viewToggle.hidden = scope !== "changes" || !project?.git;
@@ -383,7 +429,7 @@ export class View {
       "changes-view",
       t(listView ? "changesView.tree" : "changesView.list"),
     );
-    el("tree-message").textContent = treeMessage(workspace);
+    el("tree-message").textContent = treeMessage(workspace, this.commits);
     this.fileTree.render({
       paths,
       changes: snapshot.changes,
@@ -407,10 +453,13 @@ export class View {
       toggle: this.actions.toggle,
     });
 
+    const history = scope === "history";
     el("welcome").hidden = !!project;
-    el("no-file").hidden = !project || !!doc.path;
-    el("document").hidden = !doc.path;
-    el("file-location").hidden = !doc.path;
+    el("no-file").hidden = !project || !!doc.path || history;
+    el("document").hidden = !doc.path || history;
+    el("history-view").hidden = !history;
+    el("file-location").hidden = !doc.path || history;
+    if (history) this.history();
     const clean = scope === "changes" && !paths.length;
     el("empty-title").textContent = clean
       ? t("empty.clean")

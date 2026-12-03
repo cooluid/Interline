@@ -52,6 +52,8 @@ export interface FileInfo {
   baseSize: number | null;
   /** Text too large to open, rather than a file that is not text. */
   tooLarge: boolean;
+  /** A file as of a past commit: nothing to show in the Finder. */
+  inCommit?: boolean;
 }
 
 const revealKey: MessageKey = navigator.platform.includes("Mac")
@@ -135,13 +137,13 @@ export class FileInfoView {
     const reason = document.createElement("p");
     reason.className = "file-info-reason";
     reason.textContent = !info.exists
-      ? t("info.deleted")
+      ? t(info.inCommit ? "info.inCommit.deleted" : "info.deleted")
       : info.tooLarge
         ? t("info.tooLarge", { size: TEXT_LIMIT_MB })
         : t("info.binary");
     inner.append(reason);
 
-    if (info.exists) {
+    if (info.exists && !info.inCommit) {
       const show = document.createElement("button");
       show.type = "button";
       show.id = "reveal-file";

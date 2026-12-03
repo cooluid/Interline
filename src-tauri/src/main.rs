@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[macro_use]
 mod i18n;
+mod history;
 mod links;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -418,6 +419,86 @@ async fn reveal_file(
     blocking(move || workspace::reveal(&dir, &path)).await
 }
 
+/// The project of the calling window, which must be a Git repository.
+fn repository_of(window: &tauri::Window, state: &Session, root: &str) -> Result<PathBuf, String> {
+    let (dir, git) = state.current(window.label(), root)?;
+    if git {
+        Ok(dir)
+    } else {
+        Err(tr!(
+            "这个文件夹不是 Git 仓库",
+            "This folder is not a Git repository"
+        )
+        .into())
+    }
+}
+
+#[tauri::command]
+async fn read_log(
+    root: String,
+    skip: usize,
+    limit: usize,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<history::LogPage, String> {
+    let dir = repository_of(&window, &state, &root)?;
+    blocking(move || history::log(&dir, skip, limit.clamp(1, 500))).await
+}
+
+#[tauri::command]
+async fn read_commit(
+    root: String,
+    hash: String,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<history::CommitDetails, String> {
+    let dir = repository_of(&window, &state, &root)?;
+    blocking(move || history::commit(&dir, &hash)).await
+}
+
+/// Where a file of a commit is, as the page names it.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommitPath {
+    hash: String,
+    path: String,
+    old_path: Option<String>,
+    parent: Option<String>,
+}
+
+impl CommitPath {
+    fn version(&self) -> history::Version<'_> {
+        history::Version {
+            hash: &self.hash,
+            path: &self.path,
+            old_path: self.old_path.as_deref(),
+            parent: self.parent.as_deref(),
+        }
+    }
+}
+
+#[tauri::command]
+async fn read_commit_document(
+    root: String,
+    file: CommitPath,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<workspace::Document, String> {
+    let dir = repository_of(&window, &state, &root)?;
+    blocking(move || history::document(&dir, &file.version())).await
+}
+
+#[tauri::command]
+async fn read_commit_images(
+    root: String,
+    file: CommitPath,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<workspace::Images, String> {
+    let dir = repository_of(&window, &state, &root)?;
+    blocking(move || history::images(&dir, &file.version())).await
+}
+
 #[tauri::command]
 async fn open_link(url: String) -> Result<(), String> {
     blocking(move || links::open(&url)).await
@@ -589,6 +670,10 @@ fn main() {
             read_images,
             reveal_file,
             open_link,
+            read_log,
+            read_commit,
+            read_commit_document,
+            read_commit_images,
             save_document,
             commit_changes,
             push_branch,

@@ -30,6 +30,7 @@ import {
 import { QuickOpen } from "./quick-open";
 import { imageType } from "./image-view";
 import { AutoFetch } from "./auto-fetch";
+import { History } from "./history";
 import { forgetProject, onRecentChange, rememberProject } from "./recent";
 import { SettingsDialog } from "./settings-dialog";
 import { describeSidebar, setUpSidebar, toggleSidebar } from "./sidebar";
@@ -101,37 +102,50 @@ const assistant = new CommitAssistant(
   () => view.status(),
   settingsDialog,
 );
-const view: View = new View(workspace, doc, operations, {
-  renderAssistant: () => assistant.render(),
-  select: (path) => run(() => doc.select(path)),
-  backgroundFetch: () => ({
-    running: autoFetch.running,
-    failure: autoFetch.failure,
-  }),
-  reveal: (path) =>
-    run(async () => {
-      if (workspace.root) await api.revealFile(workspace.root, path);
-    }),
-  open: (path) => run(() => openLinked(path)),
-  openLink: (url) => run(() => api.openLink(url)),
-  picture: async (path) => {
-    const root = workspace.root;
-    if (!root) return null;
-    try {
-      const copy = (await api.readImages(root, path, null, null)).current;
-      return copy?.data
-        ? `data:${imageType(path) ?? "image/png"};base64,${copy.data}`
-        : null;
-    } catch {
-      return null;
-    }
-  },
-  toggle: (path) => {
-    workspace.toggle(path);
-    view.tree();
-    view.fileTree.focus(path);
-  },
+const history = new History(workspace, {
+  render: () => view.history(),
+  error: (error) => showError(error),
 });
+const view: View = new View(
+  workspace,
+  doc,
+  operations,
+  {
+    selectCommit: (hash) => run(() => history.select(hash)),
+    moreCommits: () => run(() => history.loadMore()),
+    selectCommitFile: (path) => run(() => history.selectFile(path)),
+    renderAssistant: () => assistant.render(),
+    select: (path) => run(() => doc.select(path)),
+    backgroundFetch: () => ({
+      running: autoFetch.running,
+      failure: autoFetch.failure,
+    }),
+    reveal: (path) =>
+      run(async () => {
+        if (workspace.root) await api.revealFile(workspace.root, path);
+      }),
+    open: (path) => run(() => openLinked(path)),
+    openLink: (url) => run(() => api.openLink(url)),
+    picture: async (path) => {
+      const root = workspace.root;
+      if (!root) return null;
+      try {
+        const copy = (await api.readImages(root, path, null, null)).current;
+        return copy?.data
+          ? `data:${imageType(path) ?? "image/png"};base64,${copy.data}`
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    toggle: (path) => {
+      workspace.toggle(path);
+      view.tree();
+      view.fileTree.focus(path);
+    },
+  },
+  history,
+);
 
 const quickOpen = new QuickOpen({
   root: () => workspace.root,
@@ -181,6 +195,8 @@ async function refresh(dropDraft = false) {
   if (!result) return;
   if (result.changed) view.tree();
   await doc.refresh(() => workspace.isLatest(result.revision), dropDraft);
+  // A commit, pull or checkout may have changed the history being shown.
+  if (workspace.scope === "history") await history.refresh();
 }
 
 async function save() {
@@ -222,7 +238,9 @@ async function queuedRefresh() {
 }
 
 async function setScope(next: Scope) {
-  if (await workspace.setScope(next, doc.path)) view.tree();
+  if (!(await workspace.setScope(next, doc.path))) return;
+  view.tree();
+  if (next === "history") await history.refresh();
 }
 
 async function activate(folder: string) {
@@ -317,6 +335,7 @@ for (const id of ["open", "welcome-open"])
 button("settings").onclick = () => run(() => assistant.configure());
 button("generate-message").onclick = () => run(() => assistant.generate());
 button("changes").onclick = () => run(() => setScope("changes"));
+button("history").onclick = () => run(() => setScope("history"));
 button("changes-view").onclick = () =>
   updatePreferences({
     changesView: preferences().changesView === "list" ? "tree" : "list",
@@ -433,6 +452,7 @@ async function applyLocale() {
     view.imageView.localize();
     view.fileInfo.localize();
     view.markdownView.localize();
+    view.historyView.localize();
     editorSettingsChanged();
     doc.editor?.applySettings();
     view.tree();
@@ -447,6 +467,12 @@ onPreferencesChange((next, previous) => {
   if (next.wrap !== previous.wrap || next.tabSize !== previous.tabSize)
     editorSettingsChanged();
   if (next.changesView !== previous.changesView) view.tree();
+  if (
+    next.wrap !== previous.wrap ||
+    next.tabSize !== previous.tabSize ||
+    next.changesView !== previous.changesView
+  )
+    view.history();
   if (next.autoFetch && !previous.autoFetch) void autoFetch.maybe();
   if (
     next.sidebarHidden !== previous.sidebarHidden ||

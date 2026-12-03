@@ -89,6 +89,44 @@ export const emptySnapshot = (): Snapshot => ({
   fetchedAt: null,
 });
 
+/** A commit in the history list. */
+export interface Commit {
+  hash: string;
+  short: string;
+  parents: string[];
+  author: string;
+  email: string;
+  /** Seconds since 1970. */
+  time: number;
+  subject: string;
+  /** Branches and tags pointing at it, such as `main` or `tag: v1`. */
+  refs: string[];
+  /** Made here and on no remote yet. */
+  unpushed: boolean;
+}
+export interface LogPage {
+  commits: Commit[];
+  more: boolean;
+}
+export interface CommitFile {
+  path: string;
+  oldPath: string | null;
+  status: "A" | "M" | "D" | "R";
+}
+export interface CommitDetails {
+  message: string;
+  /** The parent the files are compared with: the first, for a merge. */
+  parent: string | null;
+  files: CommitFile[];
+}
+/** One file of a commit: its path then, its path in the parent, and that parent. */
+export interface CommitPath {
+  hash: string;
+  path: string;
+  oldPath: string | null;
+  parent: string | null;
+}
+
 export interface ModelSettings {
   provider: "deepSeek" | "custom";
   baseUrl: string;
@@ -126,6 +164,14 @@ export const api = {
     basePath: string | null,
     known: string | null,
   ) => invoke<Images>("read_images", { root, path, basePath, known }),
+  readLog: (root: string, skip: number, limit: number) =>
+    invoke<LogPage>("read_log", { root, skip, limit }),
+  readCommit: (root: string, hash: string) =>
+    invoke<CommitDetails>("read_commit", { root, hash }),
+  readCommitDocument: (root: string, file: CommitPath) =>
+    invoke<FileData>("read_commit_document", { root, file }),
+  readCommitImages: (root: string, file: CommitPath) =>
+    invoke<Images>("read_commit_images", { root, file }),
   /** Opens a web or mail address in the system's browser or mail app. */
   openLink: (url: string) => invoke<void>("open_link", { url }),
   /** Shows a project file in the Finder (Explorer, or its folder elsewhere). */

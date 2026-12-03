@@ -560,7 +560,7 @@ pub fn local_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
     Ok(full)
 }
 
-enum Contents {
+pub(crate) enum Contents {
     Missing,
     Directory,
     /// Over the size limit, with its size.
@@ -590,9 +590,19 @@ fn read_work_tree(target: &Path, limit: u64) -> Result<Contents, String> {
 /// Reads the committed copy of `path` with one Git process: `cat-file --batch` gives the
 /// size before the content, so a copy over the limit is not read at all.
 fn read_head(root: &Path, path: &str, limit: u64) -> Result<Contents, String> {
+    read_blob(root, "HEAD", path, limit)
+}
+
+/// Reads `path` as of `revision` (`HEAD`, or a commit id) with one Git process.
+pub(crate) fn read_blob(
+    root: &Path,
+    revision: &str,
+    path: &str,
+    limit: u64,
+) -> Result<Contents, String> {
     // The batch protocol is line based; a name with a line break takes two processes.
     if path.contains('\n') {
-        return read_head_by_name(root, path, limit);
+        return read_blob_by_name(root, revision, path, limit);
     }
     let failed = io_error(tr!("无法读取 Git 原文", "Couldn't read the committed copy"));
     let mut child = command(root)?
@@ -608,7 +618,7 @@ fn read_head(root: &Path, path: &str, limit: u64) -> Result<Contents, String> {
             .take()
             .ok_or_else(|| failed(io::ErrorKind::BrokenPipe.into()))?;
         input
-            .write_all(format!("HEAD:{path}\n").as_bytes())
+            .write_all(format!("{revision}:{path}\n").as_bytes())
             .map_err(&failed)?;
         // Closing the input lets Git exit after this one object.
         drop(input);
@@ -648,8 +658,13 @@ fn read_head(root: &Path, path: &str, limit: u64) -> Result<Contents, String> {
     read
 }
 
-fn read_head_by_name(root: &Path, path: &str, limit: u64) -> Result<Contents, String> {
-    let spec = format!("HEAD:{path}");
+fn read_blob_by_name(
+    root: &Path,
+    revision: &str,
+    path: &str,
+    limit: u64,
+) -> Result<Contents, String> {
+    let spec = format!("{revision}:{path}");
     let size = git(root, &["cat-file", "-s", &spec])?;
     if !size.status.success() {
         return Ok(Contents::Missing);
@@ -742,7 +757,7 @@ pub struct Images {
     pub base: Option<ImageCopy>,
 }
 
-fn image_copy(contents: Contents) -> Option<ImageCopy> {
+pub(crate) fn image_copy(contents: Contents) -> Option<ImageCopy> {
     use base64::Engine;
     match contents {
         Contents::Missing | Contents::Directory => None,
@@ -821,6 +836,25 @@ pub fn document(
 ) -> Result<Document, String> {
     let target = local_path(root, path)?;
     let chosen = encoding.map(text::named).transpose()?;
+    let current = read_work_tree(&target, MAX_TEXT_BYTES)?;
+    // A submodule's or nested repository's own contents are not shown.
+    let base = match base_path {
+        Some(old) if !matches!(current, Contents::Directory) => {
+            local_path(root, old)?;
+            Some(read_head(root, old, MAX_TEXT_BYTES)?)
+        }
+        _ => None,
+    };
+    decode_copies(current, base, chosen)
+}
+
+/// Decodes a file's current copy and, when given, the copy it is compared with. `chosen`
+/// names the encoding to read them in; without it, the encoding is recognised.
+pub(crate) fn decode_copies(
+    current: Contents,
+    base: Option<Contents>,
+    chosen: Option<&'static encoding_rs::Encoding>,
+) -> Result<Document, String> {
     let mut doc = Document {
         text: None,
         base: None,
@@ -834,7 +868,7 @@ pub fn document(
         base_size: None,
     };
     let mut found = None;
-    match read_work_tree(&target, MAX_TEXT_BYTES)? {
+    match current {
         Contents::Missing => doc.exists = false,
         Contents::Directory => doc.directory = true,
         Contents::TooLarge(size) => {
@@ -863,13 +897,11 @@ pub fn document(
             }
         }
     }
-    // A submodule's or nested repository's own contents are not shown.
     if doc.directory {
         return Ok(doc);
     }
-    if let Some(old) = base_path {
-        local_path(root, old)?;
-        match read_head(root, old, MAX_TEXT_BYTES)? {
+    if let Some(base) = base {
+        match base {
             Contents::Missing | Contents::Directory => {}
             Contents::TooLarge(size) => {
                 doc.too_large = true;

@@ -4,7 +4,8 @@ function samePaths(a: string[], b: string[]) {
   return a.length === b.length && a.every((path, i) => path === b[i]);
 }
 
-export type Scope = "changes" | "files";
+/** What the sidebar lists: the changes, all files, or the commit history. */
+export type Scope = "changes" | "files" | "history";
 
 /** The open project and what the sidebar lists for it. */
 export class Workspace {
@@ -18,6 +19,8 @@ export class Workspace {
   readonly toggled: Record<Scope, Set<string>> = {
     changes: new Set(),
     files: new Set(),
+    // Folders of the open commit's files.
+    history: new Set(),
   };
   /** Changed files the user left out of the next commit; new changes start included. */
   readonly excluded = new Set<string>();
@@ -28,7 +31,9 @@ export class Workspace {
   get root() {
     return this.project?.root;
   }
+  /** What the file tree lists; the history scope lists commits instead. */
   get paths() {
+    if (this.scope === "history") return [];
     return this.scope === "changes"
       ? Object.keys(this.snapshot.changes)
       : this.files;
@@ -80,6 +85,7 @@ export class Workspace {
     this.snapshot = emptySnapshot();
     this.toggled.changes.clear();
     this.toggled.files.clear();
+    this.toggled.history.clear();
     this.excluded.clear();
     this.scope = next.git ? "changes" : "files";
     return next;
@@ -122,7 +128,7 @@ export class Workspace {
   /** Switches scope, expanding the directories that lead to `reveal`. */
   async setScope(next: Scope, reveal: string) {
     const project = this.project;
-    if (!project || (next === "changes" && !project.git)) return false;
+    if (!project || (next !== "files" && !project.git)) return false;
     const id = ++this.filesRevision;
     if (next === "files") {
       const listing = await api.listFiles(project.root);
@@ -144,7 +150,7 @@ export class Workspace {
     for (let i = 1; i < parts.length; i++) {
       const directory = parts.slice(0, i).join("/");
       // Directories in the changes scope start open; in the files scope, closed.
-      if (this.scope === "changes") toggled.delete(directory);
+      if (this.scope !== "files") toggled.delete(directory);
       else toggled.add(directory);
     }
   }
