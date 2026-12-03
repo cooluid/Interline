@@ -3,8 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, confirm } from "@tauri-apps/plugin-dialog";
-import { EditorView } from "@codemirror/view";
-import { editorState } from "./editor";
+import { DocumentEditor, type DocumentMode } from "./document-editor";
+import { fileExtensions } from "./editor";
 import { el, iconsInPage, labels, renderTree, type Change } from "./ui";
 
 interface Project {
@@ -26,17 +26,15 @@ let project: Project | undefined;
 let snapshot: Snapshot = { branch: null, changes: {} };
 let allFiles: string[] = [];
 let scope: "changes" | "files" = "changes";
-let mode: "diff" | "edit" = "diff";
 let path = "";
 let file: FileData | undefined;
-let draft = "";
-let editor: EditorView | undefined;
+let editor: DocumentEditor | undefined;
 let conflicted = false;
 let loading = false;
 let saving = false;
 let openDialog = false;
 let loadId = 0,
-  paintId = 0,
+  mountId = 0,
   refreshId = 0,
   filesId = 0;
 let refreshTimer: number | undefined;
@@ -50,7 +48,7 @@ function button(id: string) {
   return el<HTMLButtonElement>(id);
 }
 function dirty() {
-  return !!file?.exists && !file.binary && draft !== file.text;
+  return !!editor && !!file?.exists && editor.text !== file.text;
 }
 function error(value: unknown) {
   const box = el("error");
@@ -88,7 +86,8 @@ function status() {
   el("change-label").textContent = change ? labels[change.status] : "";
   el("change-label").className = change ? "b-" + change.status : "";
   el("change-label").hidden = !change;
-  el("diff-mode").hidden = !change;
+  el("diff-mode").hidden = !change && !(project?.git && dirty());
+  const mode = editor?.mode;
   for (const [id, active] of [
     ["diff-mode", mode === "diff"],
     ["edit-mode", mode === "edit"],
@@ -98,10 +97,8 @@ function status() {
   }
   el("edit-mode").hidden = !!file && !file.exists;
   if (editor && path && !file?.binary) {
-    const pos = editor.state.selection.main.head,
-      line = editor.state.doc.lineAt(pos);
-    el("cursor").textContent =
-      "行 " + line.number + "  ·  列 " + (pos - line.from + 1);
+    const { line, column } = editor.cursor;
+    el("cursor").textContent = "行 " + line + "  ·  列 " + column;
   } else {
     el("cursor").textContent = "";
   }
@@ -152,56 +149,61 @@ function tree() {
   status();
 }
 
-async function paint(preserve = false) {
-  const id = ++paintId;
+function unmountEditor() {
+  ++mountId;
+  editor?.destroy();
+  editor = undefined;
+}
+
+async function mountEditor(mode: DocumentMode) {
+  unmountEditor();
+  const id = mountId;
   const data = file;
-  const parent = el("editor");
   el("filename").textContent = path.split("/").pop() ?? "";
   el("crumb").textContent = [
     project?.name,
     ...path.split("/").slice(0, -1),
   ].join("  /  ");
-  const scroll =
-    preserve && editor
-      ? {
-          top: editor.scrollDOM.scrollTop,
-          left: editor.scrollDOM.scrollLeft,
-          pos: editor.state.selection.main.head,
-          focused: editor.hasFocus,
-        }
-      : null;
-  editor?.destroy();
-  editor = undefined;
-  parent.replaceChildren();
   const note = data?.binary
     ? "此文件为二进制或非 UTF-8 编码，无法显示文本。"
     : "";
   el("file-note").textContent = note;
   el("file-note").hidden = !note;
-  parent.hidden = !!note;
+  el("editor").hidden = !!note;
   status();
-  if (!data || note) return;
-  const state = await editorState(
-    path,
-    draft,
-    data.base || "",
-    mode === "diff",
-    (changed) => {
-      if (!editor) return;
-      if (changed) draft = editor.state.sliceDoc();
-      status();
-    },
+  if (!data || data.binary) return;
+  const extensions = await fileExtensions(path);
+  if (id !== mountId) return;
+  editor = new DocumentEditor(
+    el("editor"),
+    extensions,
+    data.text ?? "",
+    mode,
+    data.base ?? "",
+    status,
   );
-  if (id !== paintId) return;
-  editor = new EditorView({ state, parent });
-  if (scroll) {
-    editor.dispatch({
-      selection: { anchor: Math.min(scroll.pos, state.doc.length) },
-    });
-    editor.scrollDOM.scrollTop = scroll.top;
-    editor.scrollDOM.scrollLeft = scroll.left;
-    if (scroll.focused) editor.focus();
+  status();
+}
+
+// Called after disk contents have been accepted, including an explicit discard.
+async function acceptDisk(data: FileData) {
+  const mode = !data.exists
+    ? "diff"
+    : snapshot.changes[path]
+      ? (editor?.mode ?? "diff")
+      : "edit";
+  const existenceChanged = data.exists !== file?.exists;
+  file = data;
+  conflicted = false;
+  if (data.binary || !editor) {
+    await mountEditor(mode);
+    return;
   }
+  const text = data.text ?? "",
+    base = data.base ?? "";
+  if (existenceChanged || text !== editor.text)
+    editor.replaceFromDisk(text, mode, base);
+  else editor.show(mode, base);
   status();
 }
 
@@ -222,7 +224,8 @@ function read(p: string) {
   return invoke<FileData>("read_document", {
     root: project!.root,
     path: p,
-    basePath: change && change.status !== "A" ? change.oldPath || p : null,
+    basePath:
+      project!.git && change?.status !== "A" ? change?.oldPath || p : null,
   });
 }
 
@@ -237,14 +240,13 @@ async function selectFile(p: string) {
     if (id !== loadId || project?.root !== root) return;
     path = p;
     file = data;
-    draft = data.text || "";
     conflicted = false;
-    mode =
+    const mode =
       !data.exists || (scope === "changes" && snapshot.changes[p])
         ? "diff"
         : "edit";
     tree();
-    await paint();
+    await mountEditor(mode);
   } finally {
     if (id === loadId) {
       loading = false;
@@ -258,38 +260,25 @@ async function refreshFile(revision: number) {
   const p = path,
     id = loadId;
   const data = await read(p);
-  if (revision !== refreshId || p !== path || id !== loadId || !file || saving) return;
+  if (revision !== refreshId || p !== path || id !== loadId || !file || saving)
+    return;
   if (dirty()) {
     conflicted = data.text !== file.text || data.exists !== file.exists;
+    file.base = data.base;
+    if (editor) editor.show(editor.mode, file.base ?? "");
     status();
     return;
   }
   if (!data.exists && !snapshot.changes[p]) {
     path = "";
     file = undefined;
-    draft = "";
     conflicted = false;
     ++loadId;
+    unmountEditor();
     tree();
-    await paint();
     return;
   }
-  const different =
-    data.text !== file.text ||
-    data.base !== file.base ||
-    data.exists !== file.exists ||
-    data.binary !== file.binary;
-  const previousMode = mode;
-  if (!data.exists) mode = "diff";
-  else if (!snapshot.changes[p]) mode = "edit";
-  if (!different && previousMode === mode) {
-    status();
-    return;
-  }
-  file = data;
-  draft = data.text || "";
-  conflicted = false;
-  await paint(true);
+  await acceptDisk(data);
 }
 
 async function refresh() {
@@ -340,12 +329,9 @@ async function activate(folder: string) {
   ++loadId;
   ++filesId;
   ++refreshId;
-  ++paintId;
-  editor?.destroy();
-  editor = undefined;
+  unmountEditor();
   file = undefined;
   path = "";
-  draft = "";
   conflicted = false;
   loading = false;
   allFiles = [];
@@ -377,37 +363,38 @@ async function chooseProject() {
   }
 }
 async function save() {
-  if (!dirty() || !project || !file || saving || conflicted) return;
-  const text = draft;
+  if (!dirty() || !editor || !project || !file || saving || conflicted) return;
+  const target = file;
+  const text = editor.text;
   saving = true;
   status();
   try {
     await invoke("save_document", {
       root: project.root,
       path,
-      before: file.text,
+      before: target.text,
       after: text,
     });
-    file.text = text;
+    target.text = text;
   } finally {
     saving = false;
     status();
     queueRefresh();
   }
 }
-async function switchMode(next: typeof mode) {
-  if (next === mode || !file) return;
-  mode = next;
-  await paint();
+function switchMode(next: DocumentMode) {
+  if (!editor || !file) return;
+  editor.show(next, file.base ?? "");
+  editor.focus();
+  status();
 }
 async function reload() {
-  if (!(await canLeave())) return;
-  const data = await read(path);
-  file = data;
-  draft = data.text || "";
-  conflicted = false;
-  if (!data.exists) mode = "diff";
-  await paint(true);
+  const id = loadId,
+    p = path;
+  if (!(await canLeave()) || id !== loadId) return;
+  const data = await read(p);
+  if (id !== loadId) return;
+  await acceptDisk(data);
   await refresh();
 }
 for (const id of ["open", "welcome-open"])
@@ -417,8 +404,8 @@ for (const id of ["files", "browse"])
   button(id).onclick = () => run(() => setScope("files"));
 button("save").onclick = () => run(save);
 button("reload").onclick = () => run(reload);
-button("diff-mode").onclick = () => run(() => switchMode("diff"));
-button("edit-mode").onclick = () => run(() => switchMode("edit"));
+button("diff-mode").onclick = () => switchMode("diff");
+button("edit-mode").onclick = () => switchMode("edit");
 
 el("tree").onkeydown = (e) => {
   const row = (e.target as HTMLElement).closest<HTMLButtonElement>(".tree-row");

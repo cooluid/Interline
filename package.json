@@ -1,12 +1,13 @@
 {
   "name": "interline",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "playwright test"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -30,6 +31,7 @@
     "lucide": "^1.87.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tauri-apps/cli": "^2.13.0",
     "typescript": "~5.9",
     "vite": "^7.3.8"

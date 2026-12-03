@@ -22,3 +22,9 @@ npm run tauri build -- --bundles app
 ## 使用
 
 用 ⌘O（Windows/Linux 为 Ctrl+O）打开文件夹。Git 项目默认打开改动树，普通文件夹默认打开全部文件。改动对照比较工作区和当前提交；切换到「文件内容」后可以编辑 UTF-8 文本并用 ⌘S 或 Ctrl+S 保存。
+
+## 维护
+
+[文档与视图架构](docs/architecture.md) 说明工作文本、磁盘快照和 Git 原文各由谁持有，以及后台刷新如何处理未保存的修改。
+
+首次运行界面回归测试时执行 `npx playwright install chromium`，随后使用 `npm test`。

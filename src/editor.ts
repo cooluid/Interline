@@ -1,4 +1,4 @@
-import { EditorState, type Extension } from "@codemirror/state";
+import { EditorState, type Extension, type Text } from "@codemirror/state";
 import {
   EditorView,
   keymap,
@@ -67,42 +67,55 @@ async function language(name: string): Promise<Extension> {
   }
 }
 
-export async function editorState(
-  path: string,
+export async function fileExtensions(path: string): Promise<Extension> {
+  return [
+    lineNumbers(),
+    drawSelection(),
+    highlightActiveLineGutter(),
+    syntaxHighlighting(colors),
+    await language(path),
+    EditorState.tabSize.of(4),
+    keymap.of(defaultKeymap),
+  ];
+}
+
+export function editableState(
   text: string,
-  base: string,
-  diff: boolean,
-  onUpdate: (changed: boolean) => void,
-) {
+  extensions: Extension,
+): EditorState {
   const separator =
     text.includes("\r\n") && !/(?<!\r)\n/.test(text) ? "\r\n" : "\n";
   return EditorState.create({
     doc: text,
     extensions: [
+      extensions,
       EditorState.lineSeparator.of(separator),
-      lineNumbers(),
-      drawSelection(),
-      highlightActiveLineGutter(),
-      syntaxHighlighting(colors),
-      await language(path),
-      EditorState.tabSize.of(4),
-      keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-      diff
-        ? [
-            unifiedMergeView({
-              original: base.replace(/\r\n/g, "\n"),
-              mergeControls: false,
-              gutter: true,
-              collapseUnchanged: { margin: 4, minSize: 9 },
-            }),
-            EditorState.readOnly.of(true),
-            EditorView.editable.of(false),
-          ]
-        : [history(), indentOnInput(), bracketMatching()],
-      EditorView.updateListener.of((update) => {
-        if (update.docChanged || update.selectionSet)
-          onUpdate(update.docChanged);
+      history(),
+      keymap.of([...historyKeymap, indentWithTab]),
+      indentOnInput(),
+      bracketMatching(),
+    ],
+  });
+}
+
+export function comparisonState(
+  doc: Text,
+  base: string,
+  extensions: Extension,
+): EditorState {
+  return EditorState.create({
+    doc,
+    extensions: [
+      extensions,
+      unifiedMergeView({
+        original: base,
+        mergeControls: false,
+        gutter: true,
+        collapseUnchanged: { margin: 4, minSize: 9 },
       }),
+      EditorState.readOnly.of(true),
+      EditorView.editable.of(false),
+      EditorView.contentAttributes.of({ tabindex: "0" }),
     ],
   });
 }
