@@ -132,7 +132,7 @@ test("SVG 可以切到图片预览，未保存的修改也会显示", async ({ p
   );
   await page.locator('[data-path="icons/star.svg"]').click();
   await expect(page.locator("#editor")).toBeVisible();
-  const image = page.locator("#image-mode");
+  const image = page.locator("#preview-mode");
   await expect(image).toBeVisible();
   await image.click();
   await expect(image).toHaveAttribute("aria-pressed", "true");

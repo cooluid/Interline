@@ -5,11 +5,12 @@ import { currentLocale, t } from "./i18n";
 import type { DocumentSession } from "./document-session";
 import { operationLabels, type Operations } from "./operations";
 import { FileTree } from "./tree";
-import { ImageView, isSvg } from "./image-view";
+import { ImageView } from "./image-view";
 import { FileInfoView, fileKind, type FileInfo } from "./file-info";
+import { MarkdownView, type MarkdownHost } from "./markdown-view";
 import type { Workspace } from "./workspace";
 
-export interface ViewActions {
+export interface ViewActions extends MarkdownHost {
   select(path: string): void;
   /** Shows a project file in the Finder. */
   reveal(path: string): void;
@@ -152,6 +153,8 @@ export class View {
   readonly fileTree = new FileTree(el("tree"), el("tree-area"));
   readonly imageView = new ImageView(el("image-view"));
   readonly fileInfo: FileInfoView;
+  readonly markdownView: MarkdownView;
+  private previewKind?: string;
 
   constructor(
     private readonly workspace: Workspace,
@@ -160,6 +163,7 @@ export class View {
     private readonly actions: ViewActions,
   ) {
     this.fileInfo = new FileInfoView(el("file-info"), actions.reveal);
+    this.markdownView = new MarkdownView(el("markdown-view"), actions);
   }
 
   status() {
@@ -172,14 +176,17 @@ export class View {
     el("crumb").textContent = doc.path.split("/").slice(0, -1).join(" / ");
     el("file-location").title = doc.path;
     const pictures = doc.pictures;
+    const markdown = doc.markdown;
     const info = pictures ? undefined : fileInfo(workspace, doc);
     const note = pictures || info ? "" : fileNote(workspace, doc);
     el("file-note").textContent = note;
     el("file-note").hidden = !note;
-    el("editor").hidden = !!note || !!pictures || !!info;
+    el("editor").hidden = !!note || !!pictures || !!info || !!markdown;
     el("image-view").hidden = !pictures;
+    el("markdown-view").hidden = !markdown;
     el("file-info").hidden = !info;
     this.imageView.show(pictures);
+    this.markdownView.show(markdown);
     this.fileInfo.show(info);
 
     const discardable = operations.discardable;
@@ -212,10 +219,12 @@ export class View {
 
     el("diff-mode").hidden = !change && !(workspace.project?.git && dirty);
     el("edit-mode").hidden = !!file && !file.exists;
-    button("image-mode").hidden = !editor || !isSvg(doc.path);
-    for (const mode of ["diff", "edit", "image"] as const) {
+    this.previewButton(editor ? doc.previewKind : undefined);
+    for (const mode of ["diff", "edit", "preview"] as const) {
       const active =
-        mode === "image" ? doc.picture : !doc.picture && editor?.mode === mode;
+        mode === "preview"
+          ? doc.preview
+          : !doc.preview && editor?.mode === mode;
       button(mode + "-mode").classList.toggle("active", active);
       button(mode + "-mode").setAttribute("aria-pressed", String(active));
     }
@@ -243,7 +252,7 @@ export class View {
     el<HTMLOptGroupElement>("encoding-convert").disabled =
       !editor || !file?.encoding || doc.conflicted;
 
-    if (editor && doc.path && !doc.picture) {
+    if (editor && doc.path && !doc.preview) {
       const { line, column, selections } = editor.cursor;
       el("cursor").textContent =
         t("status.cursor", { line, column }) +
@@ -252,6 +261,23 @@ export class View {
       el("cursor").textContent = "";
     }
     this.git();
+  }
+
+  /** The third view button: Image for SVG, Preview for Markdown, hidden otherwise. */
+  private previewButton(kind?: "pictures" | "markdown") {
+    const preview = button("preview-mode");
+    preview.hidden = !kind;
+    const key = kind && kind + currentLocale();
+    if (!kind || key === this.previewKind) return;
+    this.previewKind = key;
+    const text = t(kind === "pictures" ? "view.image" : "view.preview");
+    const caption = document.createElement("span");
+    caption.textContent = text;
+    preview.replaceChildren(
+      icon(kind === "pictures" ? "image" : "preview"),
+      caption,
+    );
+    label("preview-mode", text);
   }
 
   /** The commit panel and the branch bar. */

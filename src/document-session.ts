@@ -1,6 +1,7 @@
 import { api, type FileData, type Images, type Stored } from "./api";
 import { DocumentEditor, type DocumentMode } from "./document-editor";
 import { fileExtensions } from "./editor";
+import { isMarkdown } from "./markdown";
 import {
   isRaster,
   isSvg,
@@ -33,8 +34,8 @@ export class DocumentSession {
   saving = false;
   /** For a picture other than SVG: both copies as last read. Such files have no editor. */
   images?: Images;
-  /** Whether an SVG shows as a picture rather than as text. */
-  picture = false;
+  /** Whether an SVG shows as a picture, or Markdown as a page, rather than as text. */
+  preview = false;
   private pictureCache?: { key: unknown[]; value: Pictures };
   /** The encoding the user picked for this file; unset means it is recognised. */
   private encoding: string | null = null;
@@ -72,7 +73,7 @@ export class DocumentSession {
       return this.cached([images, status], () =>
         rasterPictures(path, images, status),
       );
-    if (!this.picture || !file || !isSvg(path)) return undefined;
+    if (!this.preview || !file || !isSvg(path)) return undefined;
     // The editor's text, so that unsaved edits show too.
     const text = file.exists ? (this.editor?.text ?? file.text) : null;
     return this.cached([text, file.base, status], () =>
@@ -105,7 +106,7 @@ export class DocumentSession {
     this.conflicted = false;
     this.loading = false;
     this.images = undefined;
-    this.picture = false;
+    this.preview = false;
     this.pictureCache = undefined;
   }
 
@@ -149,7 +150,7 @@ export class DocumentSession {
       this.path = path;
       this.file = data;
       this.images = images;
-      this.picture = false;
+      this.preview = false;
       this.pictureCache = undefined;
       this.encoding = null;
       this.host.opened(path);
@@ -354,16 +355,29 @@ export class DocumentSession {
 
   show(mode: DocumentMode) {
     if (!this.editor || !this.file) return;
-    this.picture = false;
+    this.preview = false;
     this.editor.show(mode, this.file.base ?? "");
     this.editor.focus();
     this.host.status();
   }
 
-  /** Shows an SVG as a picture: its committed copy beside the current text, draft included. */
-  showPicture() {
-    if (!this.editor || !isSvg(this.path)) return;
-    this.picture = true;
+  /** What a preview of the open file is: SVG as pictures, Markdown as a page. */
+  get previewKind(): "pictures" | "markdown" | undefined {
+    if (isSvg(this.path)) return "pictures";
+    if (isMarkdown(this.path)) return "markdown";
+    return undefined;
+  }
+
+  /** The Markdown preview's source: the current text, draft included. */
+  get markdown() {
+    if (!this.preview || !this.file || !isMarkdown(this.path)) return undefined;
+    return { path: this.path, text: this.editor?.text ?? this.file.text ?? "" };
+  }
+
+  /** Shows the file as a preview: an SVG beside its committed copy, Markdown as a page. */
+  showPreview() {
+    if (!this.editor || !this.previewKind) return;
+    this.preview = true;
     this.host.status();
   }
 }

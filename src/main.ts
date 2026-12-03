@@ -28,6 +28,7 @@ import {
   type ProjectActions,
 } from "./project-menu";
 import { QuickOpen } from "./quick-open";
+import { imageType } from "./image-view";
 import { forgetProject, onRecentChange, rememberProject } from "./recent";
 import { SettingsDialog } from "./settings-dialog";
 import { describeSidebar, setUpSidebar, toggleSidebar } from "./sidebar";
@@ -102,6 +103,20 @@ const view: View = new View(workspace, doc, operations, {
     run(async () => {
       if (workspace.root) await api.revealFile(workspace.root, path);
     }),
+  open: (path) => run(() => openLinked(path)),
+  openLink: (url) => run(() => api.openLink(url)),
+  picture: async (path) => {
+    const root = workspace.root;
+    if (!root) return null;
+    try {
+      const copy = (await api.readImages(root, path, null, null)).current;
+      return copy?.data
+        ? `data:${imageType(path) ?? "image/png"};base64,${copy.data}`
+        : null;
+    } catch {
+      return null;
+    }
+  },
   toggle: (path) => {
     workspace.toggle(path);
     view.tree();
@@ -116,6 +131,17 @@ const quickOpen = new QuickOpen({
   current: () => doc.path,
   open: (path) => run(() => openFromQuickOpen(path)),
 });
+
+/** Opens a file a Markdown link points to, if the project has it. */
+async function openLinked(path: string) {
+  const root = workspace.root;
+  if (!root) return;
+  if (!workspace.change(path)) {
+    const data = await api.readDocument(root, path, null, null);
+    if (!data.exists) throw t("markdown.missingFile", { path });
+  }
+  await openFromQuickOpen(path);
+}
 
 /** Opens a file found by name, then shows it in the file tree and puts the cursor in it. */
 async function openFromQuickOpen(path: string) {
@@ -318,7 +344,7 @@ el<HTMLSelectElement>("encoding").onchange = (event) => {
 };
 button("diff-mode").onclick = () => doc.show("diff");
 button("edit-mode").onclick = () => doc.show("edit");
-button("image-mode").onclick = () => doc.showPicture();
+button("preview-mode").onclick = () => doc.showPreview();
 
 el("tree").onkeydown = (event) =>
   view.fileTree.navigate(event, (path) => {
@@ -393,6 +419,7 @@ async function applyLocale() {
     settingsDialog.localize();
     view.imageView.localize();
     view.fileInfo.localize();
+    view.markdownView.localize();
     editorSettingsChanged();
     doc.editor?.applySettings();
     view.tree();

@@ -206,7 +206,7 @@ export function openSearch(view: EditorView) {
  * Syntax colours, from the palette in `style.css`. Rules for a tag also cover the tags
  * derived from it, such as `controlKeyword` from `keyword`.
  */
-const colors = HighlightStyle.define([
+export const syntaxColors = HighlightStyle.define([
   { tag: [tags.keyword, tags.modifier, tags.self], color: "var(--syntax-key)" },
   {
     tag: [tags.string, tags.special(tags.string), tags.regexp],
@@ -265,7 +265,7 @@ export async function fileExtensions(path: string): Promise<Extension> {
     highlightActiveLineGutter(),
     highlightSpecialChars({ specialChars }),
     highlightSelectionMatches(),
-    syntaxHighlighting(colors),
+    syntaxHighlighting(syntaxColors),
     await languageSupport(path),
     // Multiple cursors as in VS Code: Alt+click adds one, Shift+Alt+drag selects a column.
     EditorState.allowMultipleSelections.of(true),

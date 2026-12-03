@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[macro_use]
 mod i18n;
+mod links;
 #[cfg(target_os = "macos")]
 mod menu;
 mod model;
@@ -355,6 +356,11 @@ async fn reveal_file(
     blocking(move || workspace::reveal(&dir, &path)).await
 }
 
+#[tauri::command]
+async fn open_link(url: String) -> Result<(), String> {
+    blocking(move || links::open(&url)).await
+}
+
 // The arguments are the command's IPC parameters, plus the calling window and the state.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -492,6 +498,7 @@ fn main() {
             read_document,
             read_images,
             reveal_file,
+            open_link,
             save_document,
             commit_changes,
             push_branch,

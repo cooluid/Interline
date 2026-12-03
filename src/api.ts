@@ -123,6 +123,8 @@ export const api = {
     basePath: string | null,
     known: string | null,
   ) => invoke<Images>("read_images", { root, path, basePath, known }),
+  /** Opens a web or mail address in the system's browser or mail app. */
+  openLink: (url: string) => invoke<void>("open_link", { url }),
   /** Shows a project file in the Finder (Explorer, or its folder elsewhere). */
   revealFile: (root: string, path: string) =>
     invoke<void>("reveal_file", { root, path }),

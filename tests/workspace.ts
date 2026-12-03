@@ -215,7 +215,7 @@ mockIPC(
     const input = args as Record<string, unknown>;
     const path = input.path as string;
     if (
-      !/^(read_|list_|open_|window_start|plugin:event|plugin:app|system_locale|set_locale)/.test(
+      !/^(read_|list_|open_project|window_start|plugin:event|plugin:app|system_locale|set_locale)/.test(
         command,
       )
     )
@@ -241,6 +241,7 @@ mockIPC(
         };
       case "new_window":
       case "reveal_file":
+      case "open_link":
         return null;
       case "plugin:dialog|open": {
         const folder = nextFolder;
@@ -324,7 +325,8 @@ mockIPC(
             directory: true,
           };
         const text = disk.get(path);
-        if (text === undefined && removed.has(path))
+        // Deleted, or never there: the backend reports both as missing.
+        if (text === undefined && (removed.has(path) || !head(path)))
           return {
             text: null,
             base: input.basePath ? head(path) : null,

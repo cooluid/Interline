@@ -24,6 +24,13 @@ const aliases: [RegExp, string][] = [
   [/^(Brewfile|Podfile|Fastfile|Vagrantfile)$/, "Ruby"],
 ];
 
+/** A language by a name or alias, as fenced code names it (`js`, `python`, `sh`). */
+export function languageNamed(name: string) {
+  return (
+    LanguageDescription.matchLanguageName(languages, name, true) ?? undefined
+  );
+}
+
 /** The language of a file, judged by its name; undefined for plain text. */
 export function describe(path: string): LanguageDescription | undefined {
   const name = path.slice(path.lastIndexOf("/") + 1);
