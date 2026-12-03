@@ -1,8 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("编辑与对照分别记住选区和阅读位置，切回后可以撤销并重做", async ({
-  page,
-}) => {
+test("切换视图时正文对齐，并保留选区、阅读位置和撤销历史", async ({ page }) => {
   await page.route("**/index.html", async (route) => {
     const html = await route.fetch();
     await route.fulfill({
@@ -14,11 +12,16 @@ test("编辑与对照分别记住选区和阅读位置，切回后可以撤销�
     });
   });
   await page.goto("/index.html");
-  await page.getByRole("button", { name: "全部文件" }).click();
+  await expect(page.locator("#branch")).toHaveText("main");
+  await page.getByRole("button", { name: "全部文件", exact: true }).click();
   await page.getByRole("treeitem", { name: "example.txt" }).click();
 
   const lines = page.locator(".cm-line");
   const scroller = page.locator(".cm-scroller");
+  const contentLeft = () =>
+    page
+      .locator(".cm-content")
+      .evaluate((el) => el.getBoundingClientRect().left);
   const lineHeight = await lines
     .first()
     .evaluate((el) => el.getBoundingClientRect().height);
@@ -42,6 +45,7 @@ test("编辑与对照分别记住选区和阅读位置，切回后可以撤销�
   const selection = await selected();
   const scrollTop = () => scroller.evaluate((el) => el.scrollTop);
   const top = await scrollTop();
+  const editLeft = await contentLeft();
   const diff = page.getByRole("button", { name: "改动对照" });
   const edit = page.getByRole("button", { name: "文件内容" });
   await diff.click();
@@ -50,12 +54,14 @@ test("编辑与对照分别记住选区和阅读位置，切回后可以撤销�
     "false",
   );
   await expect(page.locator(".cm-changedLine")).toContainText("Line 80 mark");
+  expect(await contentLeft()).toBe(editLeft);
   await page.locator(".cm-changedLine").click();
   await page.keyboard.press("ArrowLeft");
   const reviewCursor = await page.locator("#cursor").textContent();
 
   await edit.click();
   await expect.poll(selected).toEqual(selection);
+  expect(await contentLeft()).toBe(editLeft);
   await expect
     .poll(async () => Math.abs((await scrollTop()) - top))
     .toBeLessThan(2);

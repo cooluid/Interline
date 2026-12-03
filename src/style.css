@@ -586,6 +586,7 @@ footer {
   white-space: pre;
 }
 #editor {
+  --change-marker-width: 3px;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -614,6 +615,13 @@ footer {
   background: var(--bg);
   border-right: 1px solid var(--line);
   color: var(--muted);
+}
+/* Reserve the comparison marker's column in the editable view as well. */
+#editor .cm-changeGutter {
+  width: var(--change-marker-width);
+}
+#editor .cm-editor:not(.cm-merge-b) .cm-gutters {
+  padding-inline-end: var(--change-marker-width);
 }
 .cm-editor .cm-lineNumbers .cm-gutterElement {
   min-width: 38px;
