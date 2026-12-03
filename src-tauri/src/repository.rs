@@ -269,7 +269,12 @@ fn expand(snapshot: &workspace::Snapshot, selected: &[String]) -> Result<Vec<Str
         if change.status == Status::Conflicted {
             return Err(format!("“{path}”有未解决的冲突，请在终端处理"));
         }
-        for candidate in std::iter::once(path).chain(change.old_path.as_ref()) {
+        for candidate in std::iter::once(path).chain(
+            change
+                .old_path
+                .as_ref()
+                .filter(|_| change.status != Status::Added),
+        ) {
             workspace::relative(candidate)?;
             if !paths.contains(candidate) {
                 paths.push(candidate.clone());
@@ -282,46 +287,204 @@ fn expand(snapshot: &workspace::Snapshot, selected: &[String]) -> Result<Vec<Str
     Ok(paths)
 }
 
-/// Commits the work-tree state of the selected files and nothing else. Other staged
-/// changes stay staged, like `git commit --only`.
+struct SelectedIndex {
+    scratch: tempfile::TempDir,
+    paths: Vec<String>,
+    base: String,
+}
+
+fn preview_options(repo: &Repo, paths: &[String], scratch: &Path) -> Result<Vec<String>, String> {
+    // Building a model preview must not execute repository-defined hooks or programs.
+    let mut options = vec![
+        "-c".to_owned(),
+        format!("core.hooksPath={}", scratch.display()),
+    ];
+    let local = workspace::untrusted_filters(repo.root)?;
+    if !local.is_empty() {
+        let attrs = repo.check(
+            "检查文件过滤器",
+            &["check-attr", "-z", "--stdin", "filter"],
+            Some(pathspec(paths)),
+            &[],
+        )?;
+        if attrs
+            .split(|b| *b == 0)
+            .skip(2)
+            .step_by(3)
+            .any(|name| local.iter().any(|f| f.as_bytes() == name))
+        {
+            return Err(
+                "所选文件使用仓库自定义的内容过滤器，无法只读生成说明；请手写提交信息。".into(),
+            );
+        }
+    }
+    options.extend(workspace::filter_overrides(&local));
+    Ok(options)
+}
+
+impl SelectedIndex {
+    fn prepare(repo: &Repo, selected: &[String], preview: bool) -> Result<Self, String> {
+        let git_dir = repo.git_dir()?;
+        if in_progress(&git_dir) {
+            return Err("仓库正在合并、变基或拣选，请在终端完成后再提交".into());
+        }
+        let snapshot = workspace::snapshot(repo.root, true)?;
+        let paths = expand(&snapshot, selected)?;
+        let base = match repo.value(&["rev-parse", "--verify", "-q", "HEAD^{tree}"])? {
+            Some(tree) => tree,
+            None => String::from_utf8_lossy(&repo.check(
+                "读取空目录树",
+                &["hash-object", "-t", "tree", "--stdin"],
+                None,
+                &[],
+            )?)
+            .trim()
+            .to_owned(),
+        };
+        let scratch = tempfile::Builder::new()
+            .prefix("interline-")
+            .tempdir_in(git_dir)
+            .map_err(io_error("无法准备所选改动"))?;
+        let index = scratch.path().join("index");
+        let env: Env = &[("GIT_INDEX_FILE", index.as_os_str())];
+        let options = if preview {
+            preview_options(repo, &paths, scratch.path())?
+        } else {
+            Vec::new()
+        };
+        let options: Vec<&str> = options.iter().map(String::as_str).collect();
+        repo.check(
+            "准备所选改动",
+            &[options.as_slice(), &["read-tree", &base]].concat(),
+            None,
+            env,
+        )?;
+        // A former file can now be a directory. Passing that deletion to git add
+        // would recursively include unselected children. Remove its exact index entry.
+        let (remove, add): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|p| {
+            !selected.contains(p)
+                || snapshot
+                    .changes
+                    .get(p)
+                    .is_some_and(|c| c.status == Status::Deleted)
+        });
+        if !remove.is_empty() {
+            let args = [
+                options.as_slice(),
+                &["update-index", "--force-remove", "-z", "--stdin"],
+            ]
+            .concat();
+            repo.check("读取所选删除", &args, Some(pathspec(&remove)), env)?;
+        }
+        if !add.is_empty() {
+            let args = [
+                options.as_slice(),
+                &["--literal-pathspecs", "add", "-A"],
+                &FROM_STDIN,
+            ]
+            .concat();
+            repo.check("读取所选改动", &args, Some(pathspec(&add)), env)?;
+        }
+        Ok(Self {
+            scratch,
+            paths,
+            base,
+        })
+    }
+}
+
+/// Isolate the selected working-tree contents from any unrelated staged changes.
 pub fn commit(repo: &Repo, selected: &[String], message: &str) -> Result<(), String> {
     let message = message.trim();
     if message.is_empty() {
         return Err("请填写提交信息".into());
     }
-    let git_dir = repo.git_dir()?;
-    if in_progress(&git_dir) {
-        return Err("仓库正在合并、变基或拣选，请在终端完成后再提交".into());
-    }
-    let paths = expand(&workspace::snapshot(repo.root, true)?, selected)?;
-    let has_head = repo.succeeds(&["rev-parse", "--verify", "-q", "HEAD"])?;
-    // `git add` on a scratch index built from HEAD stages deletions and renames of the
-    // selected paths without touching the user's own index.
-    let scratch = tempfile::Builder::new()
-        .prefix("interline-")
-        .tempdir_in(&git_dir)
-        .map_err(io_error("无法准备提交"))?;
-    let index = scratch.path().join("index");
-    let env: &[(&str, &OsStr)] = &[("GIT_INDEX_FILE", index.as_os_str())];
-    let base = if has_head { "HEAD" } else { "--empty" };
-    repo.check("提交", &["read-tree", base], None, env)?;
-    let add = [&["--literal-pathspecs", "add", "-A"][..], &FROM_STDIN].concat();
-    repo.check("提交", &add, Some(pathspec(&paths)), env)?;
-    let unchanged = if has_head {
-        repo.run(&["diff", "--cached", "--quiet", "HEAD"], None, env)?
-            .status
-            .success()
-    } else {
-        repo.check("提交", &["ls-files"], None, env)?.is_empty()
-    };
-    if unchanged {
+    let prepared = SelectedIndex::prepare(repo, selected, false)?;
+    let index = prepared.scratch.path().join("index");
+    let env: Env = &[("GIT_INDEX_FILE", index.as_os_str())];
+    if repo
+        .run(&["diff", "--cached", "--quiet", &prepared.base], None, env)?
+        .status
+        .success()
+    {
         return Err("选中的文件与上次提交相同，没有可提交的内容".into());
     }
     repo.check("提交", &["commit", "-q", "-m", message], None, env)?;
-    // Bring the user's index in line with the new commit for exactly these paths.
     let reset = [&["--literal-pathspecs", "reset", "-q"][..], &FROM_STDIN].concat();
-    repo.check("更新暂存区", &reset, Some(pathspec(&paths)), &[])?;
+    repo.check("更新暂存区", &reset, Some(pathspec(&prepared.paths)), &[])?;
     Ok(())
+}
+
+pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String> {
+    const LIMIT: usize = 96 * 1024;
+    let prepared = SelectedIndex::prepare(repo, selected, true)?;
+    let index = prepared.scratch.path().join("index");
+    let env: Env = &[("GIT_INDEX_FILE", index.as_os_str())];
+    let changed = repo.check(
+        "核对所选文件",
+        &[
+            "diff",
+            "--cached",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            &prepared.base,
+            "--",
+        ],
+        None,
+        env,
+    )?;
+    let allowed: std::collections::HashSet<_> =
+        prepared.paths.iter().map(|p| p.as_bytes()).collect();
+    if changed
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .any(|p| !allowed.contains(p))
+    {
+        return Err("文件结构变化还涉及其他路径，请一并勾选相关的新增或删除文件后再生成。".into());
+    }
+    let mut child = workspace::command(repo.root)?
+        .env("GIT_INDEX_FILE", index)
+        .args([
+            "diff",
+            "--cached",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-relative",
+            "--find-renames",
+            "--submodule=short",
+            "--unified=2",
+            &prepared.base,
+            "--",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(io_error("无法读取所选差异"))?;
+    let mut bytes = Vec::new();
+    let result = child
+        .stdout
+        .take()
+        .unwrap()
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes);
+    if result.is_err() || bytes.len() > LIMIT {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(io_error("无法读取所选差异"))?;
+    result.map_err(io_error("无法读取所选差异"))?;
+    if bytes.len() > LIMIT {
+        return Err("所选差异超过 96 KiB，请减少勾选文件或手写提交说明。".into());
+    }
+    if !status.success() {
+        return Err("无法读取所选文件的差异".into());
+    }
+    if bytes.is_empty() {
+        return Err("所选文件没有可生成说明的差异".into());
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Pushes the current branch to its upstream, or publishes it when it has none.
@@ -510,6 +673,71 @@ mod tests {
 
     fn paths(list: &[&str]) -> Vec<String> {
         list.iter().map(|p| p.to_string()).collect()
+    }
+
+    #[test]
+    fn model_patch_uses_working_copy_and_only_selected_paths() {
+        let f = repository(&[
+            ("a.txt", "base\n"),
+            ("private.txt", "private base\n"),
+            ("old.txt", "remove me\n"),
+        ]);
+        write(&f.root, "a.txt", "staged version\n");
+        write(&f.root, "private.txt", "excluded staged content\n");
+        git(&f.root, &["add", "a.txt", "private.txt"]);
+        write(&f.root, "a.txt", "working version\n");
+        write(&f.root, "new [x].txt", "new selection\n");
+        fs::remove_file(f.root.join("old.txt")).unwrap();
+        let staged = git(&f.root, &["diff", "--cached"]);
+        let paths = ["a.txt", "new [x].txt", "old.txt"].map(String::from);
+        let patch = with_repo(&f.root, |r| selected_patch(r, &paths)).unwrap();
+        for value in ["+working version", "+new selection", "-remove me"] {
+            assert!(patch.contains(value));
+        }
+        for value in ["staged version", "private.txt", "excluded staged content"] {
+            assert!(!patch.contains(value));
+        }
+        assert_eq!(git(&f.root, &["diff", "--cached"]), staged);
+    }
+
+    #[test]
+    fn model_patch_excludes_unselected_children_and_includes_both_sides_of_rename() {
+        let f = repository(&[("old-dir", "was a file\n"), ("one.txt", "renamed text\n")]);
+        fs::remove_file(f.root.join("old-dir")).unwrap();
+        fs::create_dir(f.root.join("old-dir")).unwrap();
+        write(&f.root, "old-dir/private.txt", "not selected\n");
+        git(&f.root, &["mv", "one.txt", "two.txt"]);
+        let patch = with_repo(&f.root, |r| {
+            selected_patch(r, &paths(&["old-dir", "two.txt"]))
+        })
+        .unwrap();
+        assert!(
+            patch.contains("-was a file")
+                && patch.contains("rename from one.txt")
+                && patch.contains("rename to two.txt")
+        );
+        assert!(!patch.contains("not selected") && !patch.contains("private.txt"));
+        let copied = workspace::parse_status(b"## main\0C  copy.txt\0private.txt\0");
+        assert_eq!(
+            expand(&copied, &paths(&["copy.txt"])).unwrap(),
+            paths(&["copy.txt"])
+        );
+    }
+
+    #[test]
+    fn model_patch_handles_initial_commit_and_refuses_oversize_instead_of_truncating() {
+        let (_dir, root) = temp();
+        git(&root, &["init", "-q", "-b", "main"]);
+        write(&root, "first.txt", "first text\n");
+        let paths = ["first.txt".to_string()];
+        assert!(with_repo(&root, |r| selected_patch(r, &paths))
+            .unwrap()
+            .contains("+first text"));
+        write(&root, "first.txt", &"more text\n".repeat(15000));
+        assert!(with_repo(&root, |r| selected_patch(r, &paths))
+            .unwrap_err()
+            .contains("96 KiB"));
+        assert_eq!(status(&root), "?? first.txt");
     }
 
     #[test]

@@ -18,6 +18,8 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   Undo2,
+  Settings2,
+  Sparkles,
   type IconNode,
 } from "lucide";
 
@@ -40,6 +42,8 @@ const icons = {
   pull: ArrowDownToLine,
   push: ArrowUpFromLine,
   discard: Undo2,
+  settings: Settings2,
+  generate: Sparkles,
 } satisfies Record<string, IconNode>;
 export type IconName = keyof typeof icons;
 

@@ -8,6 +8,7 @@ import type { Workspace } from "./workspace";
 export interface ViewActions {
   select(path: string): void;
   toggle(path: string): void;
+  renderAssistant(): void;
 }
 
 const DETACHED = "HEAD (no branch)";
@@ -195,6 +196,7 @@ export class View {
     all.indeterminate = chosen > 0 && chosen < total;
     all.disabled = !!operations.running;
     el("selected-count").textContent = `已选 ${chosen} / ${total}`;
+    this.actions.renderAssistant();
     const message = el<HTMLTextAreaElement>("commit-message");
     message.disabled = !!operations.running;
     const commit = button("commit");

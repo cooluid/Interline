@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, confirm } from "@tauri-apps/plugin-dialog";
 import { button, el, iconsInPage } from "./dom";
 import { DocumentSession } from "./document-session";
+import { CommitAssistant } from "./commit-assistant";
 import { Operations } from "./operations";
 import { focusPath, navigateTree } from "./tree";
 import { View } from "./view";
@@ -47,7 +48,11 @@ const operations = new Operations(workspace, doc, {
     }),
   trashName: isMac ? "废纸篓" : "回收站",
 });
+const assistant = new CommitAssistant(workspace, operations, () =>
+  view.status(),
+);
 const view: View = new View(workspace, doc, operations, {
+  renderAssistant: () => assistant.render(),
   select: (path) => run(() => doc.select(path)),
   toggle: (path) => {
     workspace.toggle(path);
@@ -80,6 +85,7 @@ async function save() {
 async function commit() {
   const message = el<HTMLTextAreaElement>("commit-message");
   if (await operations.commit(message.value)) {
+    assistant.reset();
     message.value = "";
     view.status();
   }
@@ -116,6 +122,7 @@ async function setScope(next: Scope) {
 
 async function activate(folder: string) {
   const next = await workspace.open(folder);
+  assistant.reset();
   doc.close();
   el("error").hidden = true;
   view.tree();
@@ -152,6 +159,9 @@ el("error").querySelector("button")!.onclick = () => {
 };
 for (const id of ["open", "welcome-open"])
   button(id).onclick = () => run(chooseProject);
+button("settings").title = `设置 (${shortcut(",")})`;
+button("settings").onclick = () => run(() => assistant.configure());
+button("generate-message").onclick = () => run(() => assistant.generate());
 button("changes").onclick = () => run(() => setScope("changes"));
 for (const id of ["files", "browse"])
   button(id).onclick = () => run(() => setScope("files"));
@@ -187,6 +197,12 @@ el("tree").onkeydown = (event) =>
 window.addEventListener("keydown", (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
   const key = e.key.toLowerCase();
+  if (assistant.settings.open) return;
+  if (key === ",") {
+    e.preventDefault();
+    run(() => assistant.configure());
+    return;
+  }
   if (key === "o" || key === "s") {
     e.preventDefault();
     run(key === "o" ? chooseProject : save);
@@ -194,6 +210,7 @@ window.addEventListener("keydown", (e) => {
 });
 
 async function start() {
+  await listen("open-settings", () => run(() => assistant.configure()));
   await listen<string>("workspace-changed", (e) => {
     if (e.payload === workspace.root) queueRefresh();
   });

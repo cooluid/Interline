@@ -1,6 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { Snapshot } from "../src/api";
+import type { ModelSettings, Snapshot } from "../src/api";
 
 const root = "/interline-test";
 const options = new URLSearchParams(location.search);
@@ -36,11 +36,18 @@ const branch: Omit<Snapshot, "changes"> = {
   ahead: 0,
   behind: 0,
 };
+let modelSettings: ModelSettings | null = options.has("model")
+  ? {
+      provider: "custom",
+      model: "fixture",
+      baseUrl: "https://model.example/v1",
+    }
+  : null;
 let confirmAnswer = true;
 let prompts = 0;
 const calls: { command: string; args: Record<string, unknown> }[] = [];
 const failures = new Map<string, string>();
-let held: { reject(reason: string): void } | undefined;
+let held: { resolve(): void; reject(reason: string): void } | undefined;
 const holds = new Set<string>();
 
 /** Lets tests change the fake disk and repository and answer dialogs. */
@@ -60,6 +67,7 @@ const fixture = {
     void failures.set(command, message),
   /** Keeps the next call of `command` running until it is cancelled. */
   holdNext: (command: string) => void holds.add(command),
+  finishHeld: () => held?.resolve(),
 };
 declare global {
   interface Window {
@@ -86,7 +94,7 @@ async function operation(command: string, effect: () => void) {
   failures.delete(command);
   if (failure) throw failure;
   if (holds.delete(command))
-    await new Promise<void>((_, reject) => (held = { reject }));
+    await new Promise<void>((resolve, reject) => (held = { resolve, reject }));
   effect();
   return null;
 }
@@ -99,6 +107,18 @@ mockIPC(
     if (!/^(read_|list_|open_|plugin:event)/.test(command))
       calls.push({ command, args: input });
     switch (command) {
+      case "get_model_settings":
+        return modelSettings;
+      case "save_model_settings": {
+        modelSettings = input.settings as ModelSettings;
+        return modelSettings;
+      }
+      case "clear_model_settings":
+        modelSettings = null;
+        return null;
+      case "generate_commit_message": {
+        return operation(command, () => {}).then(() => "调整所选文件");
+      }
       case "open_project":
         return gitMissing
           ? {

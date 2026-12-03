@@ -237,7 +237,7 @@ pub fn project(path: &str) -> Result<Project, String> {
 
 /// Filter drivers can run during `git status`. Only drivers from the user's own global or
 /// system config (such as Git LFS) are trusted; those defined by the repository are disabled.
-fn untrusted_filters(root: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn untrusted_filters(root: &Path) -> Result<Vec<String>, String> {
     let out = git(
         root,
         &["config", "--show-scope", "-z", "--get-regexp", r"^filter\."],
@@ -281,7 +281,9 @@ pub fn parse_status(raw: &[u8]) -> Snapshot {
         let xy = &row[..2];
         // With -z, a rename or copy is followed by a separate entry holding the source path.
         let old_path = if xy.contains(&b'R') || xy.contains(&b'C') {
-            rows.next().map(|s| String::from_utf8_lossy(s).into_owned())
+            rows.next()
+                .filter(|_| !(xy.contains(&b'C') && xy.contains(&b'D')))
+                .map(|s| String::from_utf8_lossy(s).into_owned())
         } else {
             None
         };
@@ -304,18 +306,22 @@ pub fn parse_status(raw: &[u8]) -> Snapshot {
     result
 }
 
-pub fn snapshot(root: &Path, is_git: bool) -> Result<Snapshot, String> {
-    if !is_git {
-        return Ok(Snapshot::default());
-    }
-    let overrides: Vec<String> = untrusted_filters(root)?
+pub(crate) fn filter_overrides(filters: &[String]) -> Vec<String> {
+    filters
         .iter()
         .flat_map(|name| {
             ["clean=", "smudge=", "process=", "required=false"]
                 .map(|setting| format!("filter.{name}.{setting}"))
         })
         .flat_map(|setting| ["-c".to_owned(), setting])
-        .collect();
+        .collect()
+}
+
+pub fn snapshot(root: &Path, is_git: bool) -> Result<Snapshot, String> {
+    if !is_git {
+        return Ok(Snapshot::default());
+    }
+    let overrides = filter_overrides(&untrusted_filters(root)?);
     let mut args: Vec<&str> = overrides.iter().map(String::as_str).collect();
     // Submodules are listed when their commit changes; looking inside them would run Git
     // with the submodule's own config.

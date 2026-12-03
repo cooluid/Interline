@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod model;
 mod repository;
 mod watch;
 mod workspace;
@@ -201,6 +202,33 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+                let menu = Menu::default(app.handle())?;
+                if let Some(app_menu) = menu
+                    .items()?
+                    .first()
+                    .and_then(|item| item.as_submenu())
+                    .cloned()
+                {
+                    let settings =
+                        MenuItem::with_id(app, "model-settings", "设置…", true, Some("Cmd+,"))?;
+                    app_menu.insert(&settings, 2)?;
+                    app_menu.insert(&PredefinedMenuItem::separator(app)?, 3)?;
+                }
+                app.set_menu(menu)?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == "model-settings" {
+                let _ = app.emit("open-settings", ());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             open_project,
             read_changes,
@@ -211,7 +239,11 @@ fn main() {
             push_branch,
             pull_branch,
             discard_change,
-            cancel_operation
+            cancel_operation,
+            model::get_model_settings,
+            model::save_model_settings,
+            model::clear_model_settings,
+            model::generate_commit_message
         ])
         .build(tauri::generate_context!())
         .expect("无法启动 Interline")

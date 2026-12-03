@@ -71,6 +71,14 @@
             <div>
               <small>工作区</small><strong id="project-name">未打开项目</strong>
             </div>
+            <button
+              id="settings"
+              class="icon-button"
+              aria-label="设置"
+              title="设置"
+            >
+              <i data-icon="settings"></i>
+            </button>
           </div>
           <div class="scope" role="group" aria-label="文件范围">
             <button id="changes" class="active">
@@ -82,10 +90,20 @@
             <div id="tree-message" class="tree-message"></div>
           </div>
           <form id="commit-panel" class="commit-panel" hidden>
-            <label class="select-all">
-              <input id="select-all" type="checkbox" />
-              <span id="selected-count"></span>
-            </label>
+            <div class="commit-heading">
+              <label class="select-all">
+                <input id="select-all" type="checkbox" />
+                <span id="selected-count"></span>
+              </label>
+              <button
+                id="generate-message"
+                type="button"
+                class="generate-button"
+              >
+                <i data-icon="generate"></i
+                ><span id="generate-label">生成说明</span>
+              </button>
+            </div>
             <textarea
               id="commit-message"
               rows="3"
@@ -93,6 +111,13 @@
               aria-label="提交信息"
               spellcheck="false"
             ></textarea>
+            <div id="suggestion" class="suggestion" hidden>
+              <p id="suggested-text"></p>
+              <div>
+                <button id="dismiss-suggestion" type="button">忽略</button
+                ><button id="apply-suggestion" type="button">替换原文</button>
+              </div>
+            </div>
             <button id="commit" type="submit" class="primary" disabled>
               提交
             </button>
@@ -162,6 +187,50 @@
         <span></span><button aria-label="关闭提示">×</button>
       </div>
     </div>
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <form id="model-form">
+        <h2 id="settings-title">设置</h2>
+        <h3>提交说明模型</h3>
+        <label
+          >服务商<select id="model-provider">
+            <option value="deepSeek">DeepSeek</option>
+            <option value="custom">自定义兼容接口</option>
+          </select></label
+        >
+        <label id="base-field" hidden
+          >API 基础地址<input
+            id="model-base"
+            type="url"
+            placeholder="https://example.com/v1"
+            spellcheck="false"
+        /></label>
+        <label
+          >模型<input
+            id="model-name"
+            required
+            autocomplete="off"
+            spellcheck="false"
+        /></label>
+        <label
+          >API Key<input
+            id="model-key"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+        /></label>
+        <p id="send-notice"></p>
+        <p id="model-error" class="form-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button id="clear-model" type="button" class="text-button" hidden>
+            移除配置
+          </button>
+          <button id="cancel-settings" type="button" class="quiet">取消</button>
+          <button id="save-model" type="submit" class="primary">
+            保存设置
+          </button>
+        </div>
+      </form>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

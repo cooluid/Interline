@@ -70,18 +70,21 @@ export class Operations {
     return !failure;
   }
 
+  async saveSelectedDraft(paths: string[], action: "提交" | "生成说明") {
+    if (!this.doc.dirty || !paths.includes(this.doc.path)) return true;
+    const save = await this.host.confirm(
+      `“${this.doc.name}”有未保存的编辑。先保存，再${action}？`,
+      "保存并" + action,
+    );
+    if (!save) return false;
+    await this.doc.save();
+    return !this.doc.dirty;
+  }
+
   async commit(message: string) {
     const paths = this.workspace.selected;
     if (!paths.length || !message.trim() || this.busy) return false;
-    if (this.doc.dirty && paths.includes(this.doc.path)) {
-      const save = await this.host.confirm(
-        `“${this.doc.name}”有未保存的编辑。先保存，再提交？`,
-        "保存并提交",
-      );
-      if (!save) return false;
-      await this.doc.save();
-      if (this.doc.dirty) return false;
-    }
+    if (!(await this.saveSelectedDraft(paths, "提交"))) return false;
     return this.run("commit", (root) =>
       api.commitChanges(root, paths, message),
     );

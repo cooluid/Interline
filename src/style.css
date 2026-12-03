@@ -428,6 +428,127 @@ footer {
   padding: 10px 12px 12px;
   border-top: 1px solid var(--line);
 }
+#settings {
+  margin-left: auto;
+  flex: none;
+}
+.commit-heading,
+.dialog-actions,
+.suggestion > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.commit-heading {
+  justify-content: space-between;
+}
+.generate-button,
+.text-button,
+.suggestion button {
+  color: var(--accent);
+  font-size: 11px;
+  border-radius: 4px;
+  padding: 3px 5px;
+}
+.generate-button {
+  min-height: 25px;
+  gap: 4px;
+  white-space: nowrap;
+}
+.generate-button svg {
+  width: 13px;
+  height: 13px;
+}
+.generate-button:hover:not(:disabled),
+.suggestion button:hover {
+  background: var(--accent-bg);
+}
+.generate-button:disabled {
+  color: var(--muted);
+  opacity: 0.65;
+}
+.suggestion {
+  background: var(--bg);
+  border-left: 2px solid var(--accent);
+  padding: 6px 8px;
+}
+.suggestion p {
+  margin: 0 0 4px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 7em;
+  overflow: auto;
+}
+.suggestion > div {
+  justify-content: flex-end;
+}
+#settings-dialog {
+  width: min(400px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 18px 60px #2227;
+}
+#settings-dialog::backdrop {
+  background: #20282055;
+}
+#model-form {
+  padding: 20px 24px;
+  display: grid;
+  gap: 10px;
+}
+#model-form h2 {
+  margin: 0;
+  font-size: 20px;
+}
+#model-form h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--soft);
+}
+#model-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--soft);
+}
+#model-form input,
+#model-form select {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 6px 8px;
+  border-radius: 5px;
+  min-width: 0;
+  height: 31px;
+}
+#model-form :is(input, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+#model-form p {
+  margin: 0;
+  font-size: 11px;
+  color: var(--soft);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+#model-form .form-error {
+  color: var(--red);
+}
+.dialog-actions {
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+#clear-model {
+  margin-right: auto;
+}
 .select-all {
   display: flex;
   align-items: center;

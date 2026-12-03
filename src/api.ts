@@ -50,7 +50,19 @@ export const emptySnapshot = (): Snapshot => ({
   changes: {},
 });
 
+export interface ModelSettings {
+  provider: "deepSeek" | "custom";
+  baseUrl: string;
+  model: string;
+}
+
 export const api = {
+  modelSettings: () => invoke<ModelSettings | null>("get_model_settings"),
+  saveModel: (settings: ModelSettings, key: string | null) =>
+    invoke<ModelSettings>("save_model_settings", { settings, key }),
+  clearModel: () => invoke<void>("clear_model_settings"),
+  generateMessage: (root: string, paths: string[], settings: ModelSettings) =>
+    invoke<string>("generate_commit_message", { root, paths, settings }),
   openProject: (path: string) => invoke<Project>("open_project", { path }),
   readChanges: (root: string) => invoke<Snapshot>("read_changes", { root }),
   listFiles: (root: string) => invoke<string[]>("list_files", { root }),
