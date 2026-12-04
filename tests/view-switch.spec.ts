@@ -113,3 +113,30 @@ test("短文件和四位数行号文件的正文左右边界一致", async ({ pa
   await openChanged("short.txt");
   expect(await bounds()).toEqual(short);
 });
+
+test("切到全部文件立即切换，旧列表先显示，新列表读到后再更新", async ({
+  page,
+}) => {
+  const files = page.getByRole("button", { name: "全部文件", exact: true });
+  await page.evaluate(() => window.fixture.holdNext("list_files"));
+  await files.click();
+  // The tab changes before the list arrives.
+  await expect(files).toHaveClass(/active/);
+  await expect(page.locator("#tree-message")).toHaveText("正在读取文件列表…");
+  await page.evaluate(() => window.fixture.finishHeld());
+  await expect(page.locator('[data-path="example.txt"]')).toBeVisible();
+  // A new file is not in the backend's list of tracked files, but shows all the same.
+  await expect(page.locator('[data-path="short.txt"]')).toBeVisible();
+
+  await page.getByRole("button", { name: /^改动/ }).first().click();
+  await page.evaluate(() => {
+    window.fixture.setDisk("later.txt", "new\n");
+    window.fixture.holdNext("list_files");
+  });
+  await files.click();
+  // The last list shows straight away; the new file joins once the list is read.
+  await expect(page.locator('[data-path="example.txt"]')).toBeVisible();
+  await expect(page.locator('[data-path="later.txt"]')).toHaveCount(0);
+  await page.evaluate(() => window.fixture.finishHeld());
+  await expect(page.locator('[data-path="later.txt"]')).toBeVisible();
+});

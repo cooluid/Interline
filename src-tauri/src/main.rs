@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[macro_use]
 mod i18n;
+mod branches;
 mod history;
 mod links;
 #[cfg(target_os = "macos")]
@@ -510,6 +511,29 @@ async fn read_commit_images(
 }
 
 #[tauri::command]
+async fn list_branches(
+    root: String,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<branches::Branches, String> {
+    let dir = repository_of(&window, &state, &root)?;
+    blocking(move || branches::list(&dir)).await
+}
+
+#[tauri::command]
+async fn switch_branch(
+    root: String,
+    target: repository::SwitchTarget,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<(), String> {
+    operation(&window, &state, &root, move |repo| {
+        repository::switch(repo, &target)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn open_link(url: String) -> Result<(), String> {
     blocking(move || links::open(&url)).await
 }
@@ -681,6 +705,8 @@ fn main() {
             reveal_file,
             open_link,
             read_log,
+            list_branches,
+            switch_branch,
             read_commit,
             read_commit_document,
             read_commit_images,

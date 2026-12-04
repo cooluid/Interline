@@ -205,7 +205,16 @@
             </button>
           </form>
           <div class="sidebar-foot">
-            <i data-icon="branch"></i><span id="branch">本地工作区</span>
+            <button
+              id="branch-button"
+              class="branch-button"
+              type="button"
+              aria-haspopup="dialog"
+              aria-controls="branch-menu"
+              aria-expanded="false"
+            >
+              <i data-icon="branch"></i><span id="branch">本地工作区</span>
+            </button>
             <span
               id="diverged"
               class="branch-warning"
@@ -237,6 +246,31 @@
                 >发布分支</span
               >
             </button>
+          </div>
+          <div
+            id="branch-menu"
+            class="branch-menu"
+            role="dialog"
+            data-i18n-label="branches.label"
+            aria-label="分支"
+            hidden
+          >
+            <input
+              id="branch-search"
+              type="search"
+              autocomplete="off"
+              spellcheck="false"
+              data-i18n-placeholder="branches.search"
+              data-i18n-label="branches.search"
+              placeholder="查找或新建分支"
+              aria-label="查找或新建分支"
+            />
+            <div
+              id="branch-list"
+              role="listbox"
+              data-i18n-label="branches.label"
+              aria-label="分支"
+            ></div>
           </div>
           <div
             id="sidebar-resizer"

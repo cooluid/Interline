@@ -458,15 +458,10 @@ pub fn files(root: &Path, is_git: bool) -> Result<FileListing, String> {
     if is_git {
         let out = checked_git(
             root,
-            &[
-                "ls-files",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-                "-z",
-            ],
+            // Tracked files only: finding the untracked ones walks the whole folder, which
+            // `git status` already does for the changes, and the interface adds them from there.
+            &["ls-files", "--cached", "-z"],
         )?;
-        // Nested repositories are listed as folders, with a trailing slash.
         let paths = out
             .split(|&b| b == 0)
             .filter(|r| !r.is_empty())
@@ -1200,19 +1195,23 @@ mod tests {
     }
 
     #[test]
-    fn lists_nested_repositories_without_a_trailing_slash() {
+    fn lists_tracked_files_and_leaves_untracked_ones_to_the_changes() {
         let dir = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(dir.path()).unwrap();
         let run = |at: &Path, args: &[&str]| assert!(checked_git(at, args).is_ok(), "{args:?}");
         run(&root, &["init", "-q"]);
+        fs::write(root.join("tracked.txt"), "t\n").unwrap();
+        run(&root, &["add", "tracked.txt"]);
         fs::write(root.join("a.txt"), "a\n").unwrap();
         fs::create_dir(root.join("inner")).unwrap();
         run(&root.join("inner"), &["init", "-q"]);
         fs::write(root.join("inner/x.txt"), "x\n").unwrap();
         run(&root.join("inner"), &["add", "x.txt"]);
-        let mut listed = files(&root, true).unwrap().paths;
-        listed.sort();
-        assert_eq!(listed, ["a.txt", "inner"]);
+        assert_eq!(files(&root, true).unwrap().paths, ["tracked.txt"]);
+        // The untracked file and the nested repository, without a trailing slash.
+        let changes = snapshot(&root, true).unwrap().changes;
+        assert_eq!(changes["a.txt"].status, Status::Added);
+        assert_eq!(changes["inner"].status, Status::Nested);
         let doc = document(&root, "inner", Some("inner"), None, None).unwrap();
         assert!(doc.directory && doc.exists && doc.text.is_none() && doc.base.is_none());
     }

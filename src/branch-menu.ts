@@ -1,0 +1,224 @@
+import { api, type Branch, type Branches, type SwitchTarget } from "./api";
+import { button, el, icon } from "./dom";
+import { t } from "./i18n";
+import { relativeTime } from "./time";
+
+export interface BranchMenuHost {
+  root(): string | undefined;
+  /** Whether switching cannot start now: no repository, or an operation running. */
+  busy(): boolean;
+  switchTo(target: SwitchTarget): void;
+  error(error: unknown): void;
+}
+
+/** The local name a remote branch would get: `origin/feature/x` gives `feature/x`. */
+const localName = (remote: string) => remote.slice(remote.indexOf("/") + 1);
+
+/**
+ * The panel above the branch name: the local and remote branches, found by typing, and
+ * switched to with a click. Typing a name no branch has offers to create it.
+ */
+export class BranchMenu {
+  private readonly menu = el("branch-menu");
+  private readonly trigger = button("branch-button");
+  private readonly search = el<HTMLInputElement>("branch-search");
+  private readonly list = el("branch-list");
+  private branches?: Branches;
+  private loading = false;
+  private loadId = 0;
+
+  constructor(private readonly host: BranchMenuHost) {
+    this.trigger.onclick = () => (this.open ? this.hide() : void this.show());
+    this.search.oninput = () => this.render();
+    this.search.onkeydown = (event) => {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        this.options()[0]?.focus();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        this.options()[0]?.click();
+      }
+    };
+    this.menu.onkeydown = (event) => this.navigate(event);
+    document.addEventListener("pointerdown", (event) => {
+      const target = event.target as Node;
+      if (
+        this.open &&
+        !this.menu.contains(target) &&
+        !this.trigger.contains(target)
+      )
+        this.hide(false);
+    });
+  }
+
+  get open() {
+    return !this.menu.hidden;
+  }
+
+  async show() {
+    const root = this.host.root();
+    if (!root || this.host.busy()) return;
+    const id = ++this.loadId;
+    this.menu.hidden = false;
+    this.trigger.setAttribute("aria-expanded", "true");
+    this.search.value = "";
+    this.loading = true;
+    this.render();
+    this.search.focus();
+    try {
+      const branches = await api.listBranches(root);
+      if (id !== this.loadId) return;
+      this.branches = branches;
+    } catch (error) {
+      if (id !== this.loadId) return;
+      this.hide();
+      this.host.error(error);
+      return;
+    } finally {
+      if (id === this.loadId) this.loading = false;
+    }
+    if (this.open) this.render();
+  }
+
+  hide(refocus = true) {
+    if (!this.open) return;
+    ++this.loadId;
+    this.menu.hidden = true;
+    this.trigger.setAttribute("aria-expanded", "false");
+    if (refocus) this.trigger.focus();
+  }
+
+  private choose(target: SwitchTarget) {
+    this.hide();
+    this.host.switchTo(target);
+  }
+
+  private render() {
+    const query = this.search.value.trim();
+    const wanted = query.toLowerCase();
+    const matches = (name: string) => name.toLowerCase().includes(wanted);
+    const nodes: HTMLElement[] = [];
+    const heading = (text: string) => {
+      const node = document.createElement("div");
+      node.className = "menu-heading";
+      node.setAttribute("role", "presentation");
+      node.textContent = text;
+      return node;
+    };
+    if (this.loading || !this.branches) {
+      const note = document.createElement("p");
+      note.className = "branch-note";
+      note.textContent = t("branches.loading");
+      this.list.replaceChildren(note);
+      return;
+    }
+    const { current, local, remote } = this.branches;
+    const locals = new Set(local.map((branch) => branch.name));
+    // The branch checked out comes first; the rest by their latest commit.
+    const shownLocal = local
+      .filter((branch) => matches(branch.name))
+      .sort((a, b) => Number(b.name === current) - Number(a.name === current));
+    // A remote branch with a local one of the same name is reached through that.
+    const shownRemote = remote.filter(
+      (branch) => !locals.has(localName(branch.name)) && matches(branch.name),
+    );
+    if (shownLocal.length) {
+      nodes.push(heading(t("branches.local")));
+      for (const branch of shownLocal)
+        nodes.push(
+          this.option(branch, branch.name === current, () =>
+            branch.name === current
+              ? this.hide()
+              : this.choose({ kind: "local", name: branch.name }),
+          ),
+        );
+    }
+    if (shownRemote.length) {
+      nodes.push(heading(t("branches.remote")));
+      for (const branch of shownRemote)
+        nodes.push(
+          this.option(branch, false, () =>
+            this.choose({ kind: "remote", name: branch.name }),
+          ),
+        );
+    }
+    // Last, so that Enter after typing part of a name picks a branch, not a new one.
+    if (query && !locals.has(query)) {
+      const create = document.createElement("button");
+      create.type = "button";
+      create.className = "branch-item branch-create";
+      create.setAttribute("role", "option");
+      create.append(icon("new-branch"));
+      const label = document.createElement("span");
+      label.className = "branch-name";
+      label.textContent = t("branches.create", { name: query });
+      create.append(label);
+      create.onclick = () => this.choose({ kind: "new", name: query });
+      nodes.push(create);
+    }
+    if (!nodes.length) {
+      const note = document.createElement("p");
+      note.className = "branch-note";
+      note.textContent = t("branches.none");
+      nodes.push(note);
+    }
+    this.list.replaceChildren(...nodes);
+  }
+
+  private option(branch: Branch, current: boolean, action: () => void) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "branch-item";
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-selected", String(current));
+    item.dataset.branch = branch.name;
+    item.title = branch.subject
+      ? `${branch.name}\n${branch.subject}`
+      : branch.name;
+    const mark = current ? icon("check") : document.createElement("i");
+    mark.classList.add("branch-mark");
+    const name = document.createElement("span");
+    name.className = "branch-name";
+    name.textContent = branch.name;
+    const meta = document.createElement("span");
+    meta.className = "branch-meta";
+    const parts: string[] = [];
+    if (branch.gone) parts.push(t("branches.gone"));
+    else {
+      if (branch.ahead) parts.push(`↑${branch.ahead}`);
+      if (branch.behind) parts.push(`↓${branch.behind}`);
+    }
+    if (branch.time) parts.push(relativeTime(branch.time * 1000));
+    meta.textContent = parts.join(" · ");
+    item.append(mark, name, meta);
+    item.onclick = action;
+    return item;
+  }
+
+  private options() {
+    return [
+      ...this.list.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+    ];
+  }
+
+  private navigate(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      this.hide();
+      return;
+    }
+    const options = this.options();
+    const index = options.indexOf(document.activeElement as HTMLButtonElement);
+    if (index < 0) return;
+    const go = (next: number) => {
+      event.preventDefault();
+      if (next < 0) this.search.focus();
+      else options[Math.min(next, options.length - 1)]?.focus();
+    };
+    if (event.key === "ArrowDown") go(index + 1);
+    else if (event.key === "ArrowUp") go(index - 1);
+    else if (event.key === "Home") go(0);
+    else if (event.key === "End") go(options.length - 1);
+  }
+}

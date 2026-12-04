@@ -1,4 +1,10 @@
-import { api, emptySnapshot, type Project, type Snapshot } from "./api";
+import {
+  api,
+  emptySnapshot,
+  type FileListing,
+  type Project,
+  type Snapshot,
+} from "./api";
 
 function samePaths(a: string[], b: string[]) {
   return a.length === b.length && a.every((path, i) => path === b[i]);
@@ -11,9 +17,15 @@ export type Scope = "changes" | "files" | "history";
 export class Workspace {
   project?: Project;
   snapshot: Snapshot = emptySnapshot();
+  /** What the files scope lists: the tracked files and those `git status` found untracked. */
   files: string[] = [];
   /** Whether `files` stops short of everything in the folder. */
   filesTruncated = false;
+  /** Whether the file list is being read for the first time. */
+  filesLoading = false;
+  /** The backend's list: the tracked files of a repository, or every file of a folder. */
+  private listed: string[] = [];
+  private listedOnce = false;
   scope: Scope = "changes";
   /** Per scope, directories whose open state differs from that scope's default. */
   readonly toggled: Record<Scope, Set<string>> = {
@@ -81,6 +93,8 @@ export class Workspace {
     ++this.revision;
     ++this.filesRevision;
     this.files = [];
+    this.listed = [];
+    this.listedOnce = false;
     this.filesTruncated = false;
     this.snapshot = emptySnapshot();
     this.toggled.changes.clear();
@@ -109,32 +123,77 @@ export class Workspace {
     if (this.scope === "files") {
       const listing = await api.listFiles(root);
       if (stale()) return;
-      if (
-        !samePaths(this.files, listing.paths) ||
-        this.filesTruncated !== listing.truncated
-      ) {
-        this.files = listing.paths;
-        this.filesTruncated = listing.truncated;
-        changed = true;
-      }
+      changed = this.takeListing(listing) || changed;
+    } else if (changed && this.listedOnce) {
+      // Untracked files come from the changes, so they may have changed alone.
+      this.mergeUntracked();
     }
     return { revision: id, changed };
+  }
+
+  /**
+   * The backend lists only the tracked files of a repository: finding untracked ones means
+   * walking the whole folder, which `git status` has just done for the changes.
+   */
+  withUntracked(listed: string[]) {
+    if (!this.project?.git) return listed;
+    const known = new Set(listed);
+    const untracked = Object.entries(this.snapshot.changes)
+      .filter(
+        ([path, change]) =>
+          (change.status === "A" || change.status === "N") && !known.has(path),
+      )
+      .map(([path]) => path);
+    return untracked.length ? listed.concat(untracked) : listed;
+  }
+
+  /** Brings `files` up to date with the last listing and the changes. */
+  private mergeUntracked() {
+    const next = this.withUntracked(this.listed);
+    if (samePaths(next, this.files)) return false;
+    this.files = next;
+    return true;
+  }
+
+  private takeListing(listing: FileListing) {
+    this.listed = listing.paths;
+    this.listedOnce = true;
+    const truncated = this.filesTruncated !== listing.truncated;
+    this.filesTruncated = listing.truncated;
+    return this.mergeUntracked() || truncated;
+  }
+
+  /**
+   * Reads the file list again. Resolves to whether it changed, so that the tree, which
+   * showed the last list straight away, is drawn again only then.
+   */
+  async loadFiles() {
+    const root = this.root;
+    if (!root) return false;
+    const id = ++this.filesRevision;
+    this.filesLoading = !this.listedOnce;
+    try {
+      const listing = await api.listFiles(root);
+      if (id !== this.filesRevision || root !== this.root) return false;
+      return this.takeListing(listing);
+    } finally {
+      if (id === this.filesRevision) this.filesLoading = false;
+    }
   }
 
   isLatest(revision: number) {
     return revision === this.revision;
   }
 
-  /** Switches scope, expanding the directories that lead to `reveal`. */
-  async setScope(next: Scope, reveal: string) {
+  /**
+   * Switches scope at once, expanding the directories that lead to `reveal`. The files
+   * scope shows the last list it read; `loadFiles` brings it up to date.
+   */
+  setScope(next: Scope, reveal: string) {
     const project = this.project;
     if (!project || (next !== "files" && !project.git)) return false;
-    const id = ++this.filesRevision;
     if (next === "files") {
-      const listing = await api.listFiles(project.root);
-      if (id !== this.filesRevision || project.root !== this.root) return false;
-      this.files = listing.paths;
-      this.filesTruncated = listing.truncated;
+      this.filesLoading = !this.listedOnce;
       const parts = reveal ? reveal.split("/") : [];
       for (let i = 1; i < parts.length; i++)
         this.toggled.files.add(parts.slice(0, i).join("/"));

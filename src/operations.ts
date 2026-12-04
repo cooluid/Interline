@@ -1,9 +1,10 @@
-import { api } from "./api";
+import { api, type SwitchTarget } from "./api";
 import { t } from "./i18n";
 import type { DocumentSession } from "./document-session";
 import type { Workspace } from "./workspace";
 
-export type OperationKind = "commit" | "push" | "pull" | "fetch" | "discard";
+export type OperationKind =
+  "commit" | "push" | "pull" | "fetch" | "switch" | "discard";
 
 /** What the status bar says while an operation runs. */
 export const operationLabels = (kind: OperationKind) => t(`operation.${kind}`);
@@ -39,8 +40,11 @@ export class Operations {
   }
 
   /** Whether the running operation can be stopped midway; discarding is quick and is not. */
+  /** Discarding and switching branches are quick, and stopping them midway is not safe. */
   get cancellable() {
-    return !!this.running && this.running !== "discard";
+    return (
+      !!this.running && this.running !== "discard" && this.running !== "switch"
+    );
   }
 
   /** Why the window cannot close right now, if it cannot. */
@@ -119,6 +123,15 @@ export class Operations {
 
   fetch() {
     return this.run("fetch", (root) => api.fetchRemote(root));
+  }
+
+  /**
+   * Switches branches. The open file may change on disk, so its unsaved edits are dealt
+   * with first, and it is read again afterwards.
+   */
+  async switchBranch(target: SwitchTarget) {
+    if (this.busy || !(await this.doc.canLeave())) return false;
+    return this.run("switch", (root) => api.switchBranch(root, target), true);
   }
 
   async discard() {

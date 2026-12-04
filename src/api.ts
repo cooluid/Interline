@@ -76,6 +76,7 @@ export interface Images {
   base: ImageCopy | null;
 }
 
+/** The backend's file list: a repository's tracked files, or every file of a plain folder. */
 export interface FileListing {
   paths: string[];
   /** Set when a plain folder holds more files than were listed. */
@@ -135,6 +136,31 @@ export interface CommitPath {
   parent: string | null;
 }
 
+export interface Branch {
+  /** `main`, or `origin/main` for a remote branch. */
+  name: string;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  /** Its upstream was deleted on the remote. */
+  gone: boolean;
+  /** When its last commit was made, in seconds since 1970. */
+  time: number;
+  subject: string;
+}
+export interface Branches {
+  /** The branch checked out; null when HEAD is detached. */
+  current: string | null;
+  local: Branch[];
+  remote: Branch[];
+  truncated: boolean;
+}
+/** A local branch, a remote one to track with a new local branch, or a new branch. */
+export interface SwitchTarget {
+  kind: "local" | "remote" | "new";
+  name: string;
+}
+
 export interface ModelSettings {
   provider: "deepSeek" | "custom";
   baseUrl: string;
@@ -180,6 +206,9 @@ export const api = {
     basePath: string | null,
     known: string | null,
   ) => invoke<Images>("read_images", { root, path, basePath, known }),
+  listBranches: (root: string) => invoke<Branches>("list_branches", { root }),
+  switchBranch: (root: string, target: SwitchTarget) =>
+    invoke<void>("switch_branch", { root, target }),
   readLog: (root: string, skip: number, limit: number) =>
     invoke<LogPage>("read_log", { root, skip, limit }),
   readCommit: (root: string, hash: string) =>

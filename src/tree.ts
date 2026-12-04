@@ -60,6 +60,8 @@ export interface TreeOptions {
 const ROW_HEIGHT = 29;
 /** Rows kept above and below the visible ones, so scrolling rarely shows a gap. */
 const OVERSCAN = 20;
+/** Trees kept for reuse, one or two per scope. */
+const MODELS_KEPT = 4;
 /** Rows drawn while the list has no height yet. */
 const FALLBACK_ROWS = 60;
 
@@ -212,13 +214,14 @@ function samePaths(a: string[], b: string[]) {
  */
 export class FileTree {
   private options?: TreeOptions;
-  private model?: {
+  /** Trees built lately, newest first: switching between the changes and all files reuses them. */
+  private models: {
     paths: string[];
     flat: boolean;
     collectFiles: boolean;
     root?: Node;
     flatNodes?: Node[];
-  };
+  }[] = [];
   private entries: Entry[] = [];
   private index = new Map<string, number>();
   /** The rows in the page, by path. All of them are replaced when the options change. */
@@ -317,14 +320,16 @@ export class FileTree {
   private list(options: TreeOptions): Entry[] {
     const flat = !!options.flat;
     const collectFiles = !!options.selection;
-    let model = this.model;
-    if (
-      !model ||
-      model.flat !== flat ||
-      model.collectFiles !== collectFiles ||
-      !samePaths(model.paths, options.paths)
-    )
-      model = this.model = { paths: options.paths, flat, collectFiles };
+    let model = this.models.find(
+      (kept) =>
+        kept.flat === flat &&
+        kept.collectFiles === collectFiles &&
+        samePaths(kept.paths, options.paths),
+    );
+    if (!model) {
+      model = { paths: options.paths, flat, collectFiles };
+      this.models = [model, ...this.models].slice(0, MODELS_KEPT);
+    }
     if (flat) {
       const nodes = (model.flatNodes ??= [...options.paths]
         .sort(collator.compare)

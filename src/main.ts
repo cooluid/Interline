@@ -31,6 +31,7 @@ import { QuickOpen } from "./quick-open";
 import { imageType } from "./image-view";
 import { AutoFetch } from "./auto-fetch";
 import { History } from "./history";
+import { BranchMenu } from "./branch-menu";
 import { forgetProject, onRecentChange, rememberProject } from "./recent";
 import { SettingsDialog } from "./settings-dialog";
 import { describeSidebar, setUpSidebar, toggleSidebar } from "./sidebar";
@@ -95,6 +96,12 @@ const autoFetch = new AutoFetch(workspace, operations, {
   refresh: () => refresh(),
   render: () => view.status(),
 });
+new BranchMenu({
+  root: () => workspace.root,
+  busy: () => operations.busy || !workspace.project?.git,
+  switchTo: (target) => run(() => operations.switchBranch(target)),
+  error: (error) => showError(error),
+});
 const settingsDialog = new SettingsDialog(getVersion);
 const assistant = new CommitAssistant(
   workspace,
@@ -149,7 +156,10 @@ const view: View = new View(
 
 const quickOpen = new QuickOpen({
   root: () => workspace.root,
-  list: (root) => api.listFiles(root),
+  list: async (root) => {
+    const listing = await api.listFiles(root);
+    return { ...listing, paths: workspace.withUntracked(listing.paths) };
+  },
   changes: () => workspace.snapshot.changes,
   current: () => doc.path,
   open: (path) => run(() => openFromQuickOpen(path)),
@@ -172,7 +182,11 @@ async function openFromQuickOpen(path: string) {
   // Another file may have been opened while this one loaded.
   if (doc.path !== path) return;
   if (workspace.paths.includes(path)) workspace.reveal(path);
-  else await workspace.setScope("files", path);
+  else {
+    workspace.setScope("files", path);
+    view.tree();
+    await workspace.loadFiles();
+  }
   view.tree();
   view.fileTree.scrollTo(path);
   doc.editor?.focus();
@@ -237,9 +251,11 @@ async function queuedRefresh() {
   }
 }
 
+/** Switches the sidebar at once; the list it shows is brought up to date after. */
 async function setScope(next: Scope) {
-  if (!(await workspace.setScope(next, doc.path))) return;
+  if (!workspace.setScope(next, doc.path)) return;
   view.tree();
+  if (next === "files" && (await workspace.loadFiles())) view.tree();
   if (next === "history") await history.refresh();
 }
 

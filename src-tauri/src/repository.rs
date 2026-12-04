@@ -302,6 +302,19 @@ fn explain(action: &str, out: &Output) -> String {
             "The local branch and the remote both have new commits, so a fast-forward isn't possible. Merge or rebase in a terminal, then continue."
         ))
     } else if has(&[
+        "would be overwritten by checkout",
+        "before you switch branches",
+    ]) {
+        Some(tr!(
+            "切换分支会覆盖尚未提交的改动。请先提交或放弃这些文件，再切换。",
+            "Switching would overwrite changes that aren't committed yet. Commit or discard those files first, then switch."
+        ))
+    } else if has(&["already exists"]) {
+        Some(tr!(
+            "已经有同名的本地分支。",
+            "A local branch with that name already exists."
+        ))
+    } else if has(&[
         "would be overwritten by merge",
         "untracked working tree files would be overwritten",
     ]) {
@@ -895,6 +908,69 @@ pub fn fetch_in_background(repo: &Repo) -> Result<(), String> {
     )
 }
 
+/// Where to switch: a local branch, a new local branch tracking a remote one (`origin/x`
+/// gives `x`), or a new branch made from where HEAD is.
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SwitchTarget {
+    Local { name: String },
+    Remote { name: String },
+    New { name: String },
+}
+
+/// Switches branches as `git switch` would: changes not committed yet come along, unless
+/// the switch would overwrite them, which fails with a message instead.
+pub fn switch(repo: &Repo, target: &SwitchTarget) -> Result<(), String> {
+    let action = tr!("切换分支", "Switch branch");
+    let refused = |name: &str| {
+        tr!(
+            format!("{action}失败：没有名为 {name} 的分支"),
+            format!("{action} failed: there is no branch named {name}")
+        )
+    };
+    match target {
+        SwitchTarget::Local { name } => {
+            if name.starts_with('-')
+                || !repo.succeeds(&[
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    &format!("refs/heads/{name}"),
+                ])?
+            {
+                return Err(refused(name));
+            }
+            repo.check(action, &["switch", "--no-guess", name], None, &[])
+                .map(drop)
+        }
+        SwitchTarget::Remote { name } => {
+            if name.starts_with('-')
+                || !repo.succeeds(&[
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    &format!("refs/remotes/{name}"),
+                ])?
+            {
+                return Err(refused(name));
+            }
+            repo.check(action, &["switch", "--track", name], None, &[])
+                .map(drop)
+        }
+        SwitchTarget::New { name } => {
+            // Git's own rules for branch names, which also refuse a leading dash.
+            if !repo.succeeds(&["check-ref-format", "--branch", name])? || name.starts_with('-') {
+                return Err(tr!(
+                    format!("「{name}」不能用作分支名"),
+                    format!("“{name}” can't be used as a branch name")
+                ));
+            }
+            repo.check(action, &["switch", "-c", name], None, &[])
+                .map(drop)
+        }
+    }
+}
+
 /// Restores one changed file to HEAD. The current work-tree copy goes to `trash` first,
 /// so a mistaken discard can be undone from there.
 pub fn discard(
@@ -1407,6 +1483,81 @@ mod tests {
         ] {
             assert!(!network_url(url), "{url}");
         }
+    }
+
+    #[test]
+    fn lists_and_switches_branches() {
+        let (_f, mine, other) = remote_pair();
+        git(&other, &["switch", "-q", "-c", "feature"]);
+        change_and_commit(&other, "f.txt", "feature\n");
+        git(&other, &["push", "-q", "-u", "origin", "feature"]);
+        with_repo(&mine, fetch).unwrap();
+        change_and_commit(&mine, "m.txt", "mine\n");
+
+        let listed = crate::branches::list(&mine).unwrap();
+        assert_eq!(listed.current.as_deref(), Some("main"));
+        let main = &listed.local[0];
+        assert_eq!(
+            (main.name.as_str(), main.upstream.as_deref(), main.ahead),
+            ("main", Some("origin/main"), 1)
+        );
+        let mut remote: Vec<_> = listed.remote.iter().map(|b| b.name.as_str()).collect();
+        remote.sort();
+        // No `origin/HEAD`, which only points at another branch.
+        assert_eq!(remote, ["origin/feature", "origin/main"]);
+
+        // A remote branch becomes a local one that tracks it.
+        let target = SwitchTarget::Remote {
+            name: "origin/feature".into(),
+        };
+        with_repo(&mine, |r| switch(r, &target)).unwrap();
+        let listed = crate::branches::list(&mine).unwrap();
+        assert_eq!(listed.current.as_deref(), Some("feature"));
+        assert!(mine.join("f.txt").exists());
+        let feature = listed.local.iter().find(|b| b.name == "feature").unwrap();
+        assert_eq!(feature.upstream.as_deref(), Some("origin/feature"));
+
+        let created = SwitchTarget::New {
+            name: "topic/x".into(),
+        };
+        with_repo(&mine, |r| switch(r, &created)).unwrap();
+        assert_eq!(
+            crate::branches::list(&mine).unwrap().current.as_deref(),
+            Some("topic/x")
+        );
+        for refused in [
+            SwitchTarget::New {
+                name: "bad..name".into(),
+            },
+            SwitchTarget::New { name: "-f".into() },
+            SwitchTarget::Local {
+                name: "nowhere".into(),
+            },
+            SwitchTarget::Local { name: "-f".into() },
+            SwitchTarget::Remote {
+                name: "origin/nowhere".into(),
+            },
+        ] {
+            assert!(
+                with_repo(&mine, |r| switch(r, &refused)).is_err(),
+                "{refused:?}"
+            );
+        }
+
+        // An edit that switching would overwrite stops it, with a message saying why.
+        write(&mine, "f.txt", "edited\n");
+        let back = SwitchTarget::Local {
+            name: "main".into(),
+        };
+        let error = with_repo(&mine, |r| switch(r, &back)).unwrap_err();
+        assert!(
+            error.contains("提交或放弃") || error.contains("Commit or discard"),
+            "{error}"
+        );
+        assert_eq!(
+            crate::branches::list(&mine).unwrap().current.as_deref(),
+            Some("topic/x")
+        );
     }
 
     #[test]

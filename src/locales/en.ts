@@ -55,6 +55,7 @@ export const en: Record<keyof typeof zh, Message> = {
   "tree.label": "Project files",
   "tree.truncated": "Too many files: only the first {count} are listed.",
   "tree.noChanges": "No changes to review",
+  "tree.loading": "Reading the file list…",
   "tree.noFiles": "No files to browse",
   "tree.include": "Include {path} in the commit",
   "tree.refuse.conflict":
@@ -211,6 +212,18 @@ export const en: Record<keyof typeof zh, Message> = {
   "operation.push": "Pushing…",
   "operation.pull": "Pulling…",
   "operation.fetch": "Fetching…",
+  "operation.switch": "Switching branches…",
+  "closeBlocked.switch":
+    "Switching branches. Wait for it to finish before closing the window.",
+  "branches.label": "Branches",
+  "branches.title": "Switch or create a branch (current: {branch})",
+  "branches.search": "Find or create a branch",
+  "branches.local": "Local branches",
+  "branches.remote": "Remote branches",
+  "branches.create": "Create branch “{name}”",
+  "branches.loading": "Reading the branches…",
+  "branches.none": "No matching branches",
+  "branches.gone": "gone from the remote",
   "operation.discard": "Discarding…",
   "closeBlocked.commit":
     "A commit is in progress. Wait for it, or cancel it, before closing the window.",

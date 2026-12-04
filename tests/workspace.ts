@@ -89,6 +89,31 @@ const branch: Omit<Snapshot, "changes"> = {
 let remoteCommits: number | null = options.has("remote")
   ? Number(options.get("remote"))
   : null;
+/** Other local branches, and the remote ones, as `git for-each-ref` would list them. */
+const hour = 3600;
+const now = () => Math.floor(Date.now() / 1000);
+const otherBranches = [
+  {
+    name: "feature/login",
+    upstream: "origin/feature/login",
+    ahead: 2,
+    behind: 0,
+    gone: false,
+  },
+  {
+    name: "old-idea",
+    upstream: "origin/old-idea",
+    ahead: 0,
+    behind: 0,
+    gone: true,
+  },
+];
+const remoteBranches = [
+  "origin/main",
+  "origin/feature/login",
+  "origin/release-1.0",
+];
+
 /** The branch's history, newest first: 260 commits, so that it reads in pages. */
 const hashOf = (n: number) => n.toString(16).padStart(40, "0");
 const history: Commit[] = Array.from({ length: 260 }, (_, i) => ({
@@ -439,7 +464,16 @@ mockIPC(
         return { stamp, unchanged: false, current: entry.current, base };
       }
       case "list_files":
-        return { paths: [...disk.keys()], truncated: listTruncated };
+        // Like the backend, a repository's tracked files only: the interface adds the
+        // untracked ones from the changes.
+        return operation(command, () => {}).then(() => ({
+          paths: [...disk.keys()].filter(
+            (path) =>
+              gitMissing ||
+              (changes[path]?.status !== "A" && changes[path]?.status !== "N"),
+          ),
+          truncated: listTruncated,
+        }));
       case "read_document": {
         const read: Partial<FileData> = readFixtureDocument(input);
         if (lfsElsewhere.has(input.path as string))
@@ -485,6 +519,54 @@ mockIPC(
           });
           top.refs = [];
         });
+      case "list_branches": {
+        const local = [
+          {
+            name: "main",
+            upstream: "origin/main",
+            ahead: branch.ahead,
+            behind: branch.behind,
+            gone: false,
+          },
+          ...otherBranches,
+        ].map((entry, i) => ({
+          ...entry,
+          time: now() - (i + 1) * 5 * hour,
+          subject: `Work on ${entry.name}`,
+        }));
+        return {
+          current: branch.branch,
+          local,
+          remote: remoteBranches.map((name, i) => ({
+            name,
+            upstream: null,
+            ahead: 0,
+            behind: 0,
+            gone: false,
+            time: now() - (i + 1) * 24 * hour,
+            subject: `Latest on ${name}`,
+          })),
+          truncated: false,
+        };
+      }
+      case "switch_branch": {
+        const target = input.target as { kind: string; name: string };
+        return operation(command, () => {
+          const name =
+            target.kind === "remote"
+              ? target.name.slice(target.name.indexOf("/") + 1)
+              : target.name;
+          if (target.kind !== "local" && name !== "main")
+            otherBranches.push({
+              name,
+              upstream: target.kind === "remote" ? target.name : "",
+              ahead: 0,
+              behind: 0,
+              gone: false,
+            });
+          branch.branch = name;
+        });
+      }
       case "read_log": {
         const skip = input.skip as number;
         const limit = input.limit as number;

@@ -89,6 +89,8 @@ function treeMessage(workspace: Workspace, commits: History) {
       : commits.loading
         ? t("history.loading")
         : t("history.empty");
+  if (workspace.scope === "files" && workspace.filesLoading)
+    return t("tree.loading");
   if (workspace.scope === "files" && workspace.filesTruncated)
     return t("tree.truncated", {
       count: FILE_LIST_LIMIT.toLocaleString(currentLocale()),
@@ -392,10 +394,11 @@ export class View {
       snapshot.branch === DETACHED
         ? t("branch.detached")
         : snapshot.branch || (project ? t("branch.folder") : t("branch.local"));
-    branch.title =
-      snapshot.branch === DETACHED
-        ? t("branch.detachedHint")
-        : branch.textContent;
+    const switcher = button("branch-button");
+    switcher.disabled = !repository || busy;
+    switcher.title =
+      (snapshot.branch === DETACHED ? t("branch.detachedHint") + "\n" : "") +
+      t("branches.title", { branch: branch.textContent ?? "" });
     renderBranchActions(snapshot, repository, busy);
     const fetch = button("fetch");
     const background = this.actions.backgroundFetch();
