@@ -31,6 +31,7 @@ test("点分支名列出本地和远程分支，可以查找", async ({ page }) 
     "main",
     "feature/login",
     "old-idea",
+    "hotfix",
     "origin/release-1.0",
   ]);
   await expect(options(page).first()).toHaveAttribute("aria-selected", "true");
@@ -175,4 +176,22 @@ test("分支太多时说明只列出了一部分", async ({ page }) => {
   await page.keyboard.type("zzz");
   await expect(note).toHaveText(["分支太多，只列出了最近有提交的一部分。"]);
   await expect(options(page)).toHaveText(["新建分支“zzz”"]);
+});
+
+test("在另一个工作树里检出的分支，点一下打开那个文件夹", async ({ page }) => {
+  await openFixture(page);
+  await openBranches(page);
+  const hotfix = panel(page).locator('[data-branch="hotfix"]');
+  await expect(hotfix.locator(".branch-meta")).toContainText("在另一个工作树");
+  await expect(hotfix).toHaveAttribute(
+    "title",
+    /已在另一个工作树中检出：\/work\/demo-hotfix/,
+  );
+  await hotfix.click();
+  await expect(panel(page)).toBeHidden();
+  expect(
+    await page.evaluate(() => window.fixture.lastCall("new_window")),
+  ).toEqual({ path: "/work/demo-hotfix" });
+  expect(await switched(page)).toBeUndefined();
+  await expect(page.locator("#branch")).toHaveText("main");
 });

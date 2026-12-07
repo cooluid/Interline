@@ -213,6 +213,9 @@ export const zh = {
   "branches.none": "没有匹配的分支",
   "branches.gone": "远程已删除",
   "branches.left": "留有改动",
+  "branches.worktree": "在另一个工作树",
+  "branches.worktreeTitle":
+    "已在另一个工作树中检出：{folder}\n点一下在新窗口中打开那个文件夹",
   "branches.truncated": "分支太多，只列出了最近有提交的一部分。",
   "switch.blocked": "切换到 {target} 会覆盖尚未提交的改动。",
   "switch.blocked.files": "切换到 {target} 会覆盖这些文件里尚未提交的改动：",

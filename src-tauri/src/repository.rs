@@ -282,6 +282,21 @@ fn terminate(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// The folder of the worktree that has a branch checked out, when that is why Git refused
+/// to switch to it: `is already used by worktree at '<folder>'`, or in older versions,
+/// `is already checked out at '<folder>'`.
+fn elsewhere(text: &str) -> Option<&str> {
+    [
+        "is already used by worktree at '",
+        "is already checked out at '",
+    ]
+    .iter()
+    .find_map(|lead| {
+        let rest = &text[text.find(lead)? + lead.len()..];
+        rest.find('\'').map(|end| &rest[..end])
+    })
+}
+
 /// Turns a failed command's output into a message, explaining the failures users can act on.
 fn explain(action: &str, out: &Output) -> String {
     let text = format!(
@@ -289,6 +304,12 @@ fn explain(action: &str, out: &Output) -> String {
         String::from_utf8_lossy(&out.stderr),
         String::from_utf8_lossy(&out.stdout)
     );
+    if let Some(folder) = elsewhere(&text) {
+        return tr!(
+            format!("{action}失败：这个分支已经在另一个工作树里检出：{folder}。Git 不允许同一个分支同时在两处检出，请在那个文件夹里使用它，或者先在那边切换到别的分支。"),
+            format!("{action} failed: that branch is already checked out in another worktree: {folder}. Git checks a branch out in one place at a time, so use it in that folder, or switch that worktree to another branch first.")
+        );
+    }
     let lower = text.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
     let hint = if has(&["please tell me who you are", "author identity unknown"]) {
@@ -1874,6 +1895,43 @@ mod tests {
         assert_eq!(git(root, &["branch", "--show-current"]), "main");
         assert_eq!(lines(status(root)), before);
         assert_eq!(git(root, &["stash", "list"]), "");
+    }
+
+    #[test]
+    fn leaves_branches_checked_out_in_other_worktrees_to_them() {
+        let fixture = repository(&[("a.txt", "a\n")]);
+        let root = &fixture.root;
+        let (_dir, parent) = temp();
+        let folder = parent.join("side");
+        let folder_name = folder.to_str().unwrap();
+        git(root, &["worktree", "add", "-q", "-b", "side", folder_name]);
+
+        let worktree = |at: &Path, name: &str| {
+            let listed = crate::branches::list(at).unwrap();
+            let branch = listed.local.into_iter().find(|b| b.name == name).unwrap();
+            branch.worktree
+        };
+        assert_eq!(worktree(root, "main"), None);
+        assert_eq!(worktree(root, "side").as_deref(), Some(folder_name));
+        // Seen from the other worktree, it is `main` that is elsewhere.
+        assert_eq!(worktree(&folder, "side"), None);
+        assert_eq!(worktree(&folder, "main").as_deref(), root.to_str());
+
+        let side = SwitchTarget::Local {
+            name: "side".into(),
+        };
+        let error = with_repo(root, |r| switch(r, &side, false)).unwrap_err();
+        assert!(
+            error.contains("另一个工作树") || error.contains("another worktree"),
+            "{error}"
+        );
+        assert!(error.contains(folder_name), "{error}");
+        assert_eq!(git(root, &["branch", "--show-current"]), "main");
+        // Older versions of Git put it another way.
+        assert_eq!(
+            elsewhere("fatal: 'side' is already checked out at '/some/folder'\n"),
+            Some("/some/folder")
+        );
     }
 
     #[test]

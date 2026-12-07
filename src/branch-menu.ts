@@ -8,6 +8,8 @@ export interface BranchMenuHost {
   /** Whether switching cannot start now: no repository, or an operation running. */
   busy(): boolean;
   switchTo(target: SwitchTarget): void;
+  /** Opens a folder in a window of its own, or brings forward the window that has it. */
+  openWorktree(folder: string): void;
   error(error: unknown): void;
 }
 
@@ -93,6 +95,11 @@ export class BranchMenu {
     this.host.switchTo(target);
   }
 
+  private openWorktree(folder: string) {
+    this.hide();
+    this.host.openWorktree(folder);
+  }
+
   private render() {
     const query = this.search.value.trim();
     const wanted = query.toLowerCase();
@@ -124,14 +131,19 @@ export class BranchMenu {
     );
     if (shownLocal.length) {
       nodes.push(heading(t("branches.local")));
-      for (const branch of shownLocal)
+      for (const branch of shownLocal) {
+        // Git checks a branch out in one worktree at a time: it is used in that folder.
+        const elsewhere = branch.worktree;
         nodes.push(
           this.option(branch, branch.name === current, () =>
             branch.name === current
               ? this.hide()
-              : this.choose({ kind: "local", name: branch.name }),
+              : elsewhere
+                ? this.openWorktree(elsewhere)
+                : this.choose({ kind: "local", name: branch.name }),
           ),
         );
+      }
     }
     if (shownRemote.length) {
       nodes.push(heading(t("branches.remote")));
@@ -175,9 +187,11 @@ export class BranchMenu {
     item.setAttribute("role", "option");
     item.setAttribute("aria-selected", String(current));
     item.dataset.branch = branch.name;
-    item.title = branch.subject
-      ? `${branch.name}\n${branch.subject}`
-      : branch.name;
+    const lines = [branch.name];
+    if (branch.subject) lines.push(branch.subject);
+    if (branch.worktree)
+      lines.push(t("branches.worktreeTitle", { folder: branch.worktree }));
+    item.title = lines.join("\n");
     const mark = current ? icon("check") : document.createElement("i");
     mark.classList.add("branch-mark");
     const name = document.createElement("span");
@@ -186,6 +200,7 @@ export class BranchMenu {
     const meta = document.createElement("span");
     meta.className = "branch-meta";
     const parts: string[] = [];
+    if (branch.worktree) parts.push(t("branches.worktree"));
     if (branch.left) parts.push(t("branches.left"));
     if (branch.gone) parts.push(t("branches.gone"));
     else {

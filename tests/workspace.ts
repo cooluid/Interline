@@ -107,7 +107,16 @@ const otherBranches = [
     behind: 0,
     gone: true,
   },
+  {
+    name: "hotfix",
+    upstream: "origin/hotfix",
+    ahead: 0,
+    behind: 0,
+    gone: false,
+  },
 ];
+/** Branches checked out in other worktrees, and their folders. */
+const worktrees: Record<string, string> = { hotfix: "/work/demo-hotfix" };
 const remoteBranches = [
   "origin/main",
   "origin/feature/login",
@@ -546,6 +555,7 @@ mockIPC(
           time: now() - (i + 1) * 5 * hour,
           subject: `Work on ${entry.name}`,
           left: leftOn.has(entry.name),
+          worktree: worktrees[entry.name] ?? null,
         }));
         return {
           current: branch.branch,
@@ -559,6 +569,7 @@ mockIPC(
             time: now() - (i + 1) * 24 * hour,
             subject: `Latest on ${name}`,
             left: false,
+            worktree: null,
           })),
           truncated: branchesTruncated,
         };

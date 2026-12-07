@@ -225,6 +225,9 @@ export const en: Record<keyof typeof zh, Message> = {
   "branches.none": "No matching branches",
   "branches.gone": "gone from the remote",
   "branches.left": "changes left here",
+  "branches.worktree": "in another worktree",
+  "branches.worktreeTitle":
+    "Checked out in another worktree: {folder}\nClick to open that folder in a new window",
   "branches.truncated":
     "Too many branches: only the most recently committed are listed.",
   "switch.blocked":

@@ -26,6 +26,9 @@ pub struct Branch {
     /// Uncommitted changes were left on it when switching away, and are stashed until it is
     /// switched to again.
     pub left: bool,
+    /// The folder of another worktree that has it checked out. Git checks a branch out in
+    /// one worktree at a time, so it can't be switched to here.
+    pub worktree: Option<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -123,7 +126,7 @@ pub fn list(root: &Path) -> Result<Branches, String> {
         &[
             "for-each-ref",
             "--sort=-committerdate",
-            "--format=%(refname)%00%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)%00%(contents:subject)",
+            "--format=%(refname)%00%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)%00%(worktreepath)%00%(contents:subject)",
             "refs/heads",
             "refs/remotes",
         ],
@@ -143,8 +146,8 @@ pub fn list(root: &Path) -> Result<Branches, String> {
         truncated: false,
     };
     for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let fields: Vec<&str> = line.splitn(6, '\0').collect();
-        let [full, name, upstream, track, time, subject] = fields[..] else {
+        let fields: Vec<&str> = line.splitn(7, '\0').collect();
+        let [full, name, upstream, track, time, worktree, subject] = fields[..] else {
             continue;
         };
         let local = full.starts_with("refs/heads/");
@@ -171,6 +174,9 @@ pub fn list(root: &Path) -> Result<Branches, String> {
             time: time.trim().parse().unwrap_or(0),
             subject: subject.to_owned(),
             left: local && with_left.contains(name),
+            // The branch checked out here is in this worktree's folder.
+            worktree: (local && !worktree.is_empty() && branches.current.as_deref() != Some(name))
+                .then(|| worktree.to_owned()),
         });
     }
     Ok(branches)

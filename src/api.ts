@@ -149,6 +149,8 @@ export interface Branch {
   subject: string;
   /** Uncommitted changes were left on it when switching away, and are stashed till it's back. */
   left: boolean;
+  /** The folder of another worktree that has it checked out, so it can't be switched to here. */
+  worktree: string | null;
 }
 export interface Branches {
   /** The branch checked out; null when HEAD is detached. */

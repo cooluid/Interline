@@ -100,6 +100,7 @@ new BranchMenu({
   root: () => workspace.root,
   busy: () => operations.busy || !workspace.project?.git,
   switchTo: (target) => run(() => operations.switchBranch(target)),
+  openWorktree: (folder) => run(() => openInNewWindow(folder)),
   error: (error) => showError(error),
 });
 const settingsDialog = new SettingsDialog(getVersion);
