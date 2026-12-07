@@ -918,9 +918,22 @@ pub enum SwitchTarget {
     New { name: String },
 }
 
-/// Switches branches as `git switch` would: changes not committed yet come along, unless
-/// the switch would overwrite them, which fails with a message instead.
-pub fn switch(repo: &Repo, target: &SwitchTarget) -> Result<(), String> {
+/// What came of switching branches.
+#[derive(serde::Serialize, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Switched {
+    /// Switched. `kept` says why changes left on that branch earlier stay stashed.
+    Done { kept: Option<String> },
+    /// Nothing changed: switching would overwrite the uncommitted changes to `files`. They
+    /// can be left on `branch`, the one checked out, and the switch tried again.
+    Blocked { branch: String, files: Vec<String> },
+}
+
+/// Switches branches as `git switch` would: changes not committed yet come along. When the
+/// switch would overwrite some of them, nothing changes and the result says which, unless
+/// `leave`: then every uncommitted change is stashed as left on the branch checked out
+/// first. Switching to a local branch brings back what was left on it, when that is safe.
+pub fn switch(repo: &Repo, target: &SwitchTarget, leave: bool) -> Result<Switched, String> {
     let action = tr!("切换分支", "Switch branch");
     let refused = |name: &str| {
         tr!(
@@ -928,34 +941,20 @@ pub fn switch(repo: &Repo, target: &SwitchTarget) -> Result<(), String> {
             format!("{action} failed: there is no branch named {name}")
         )
     };
-    match target {
+    let exists =
+        |reference: String| repo.succeeds(&["show-ref", "--verify", "--quiet", &reference]);
+    let args = match target {
         SwitchTarget::Local { name } => {
-            if name.starts_with('-')
-                || !repo.succeeds(&[
-                    "show-ref",
-                    "--verify",
-                    "--quiet",
-                    &format!("refs/heads/{name}"),
-                ])?
-            {
+            if name.starts_with('-') || !exists(format!("refs/heads/{name}"))? {
                 return Err(refused(name));
             }
-            repo.check(action, &["switch", "--no-guess", name], None, &[])
-                .map(drop)
+            ["switch", "--no-guess", name.as_str()]
         }
         SwitchTarget::Remote { name } => {
-            if name.starts_with('-')
-                || !repo.succeeds(&[
-                    "show-ref",
-                    "--verify",
-                    "--quiet",
-                    &format!("refs/remotes/{name}"),
-                ])?
-            {
+            if name.starts_with('-') || !exists(format!("refs/remotes/{name}"))? {
                 return Err(refused(name));
             }
-            repo.check(action, &["switch", "--track", name], None, &[])
-                .map(drop)
+            ["switch", "--track", name.as_str()]
         }
         SwitchTarget::New { name } => {
             // Git's own rules for branch names, which also refuse a leading dash.
@@ -965,10 +964,166 @@ pub fn switch(repo: &Repo, target: &SwitchTarget) -> Result<(), String> {
                     format!("“{name}” can't be used as a branch name")
                 ));
             }
-            repo.check(action, &["switch", "-c", name], None, &[])
-                .map(drop)
+            ["switch", "-c", name.as_str()]
         }
+    };
+    // Once changes are stashed, every step must finish, so nothing here can be cancelled.
+    let repo = repo.steady();
+    let stashed = leave && leave_changes(&repo, action)?;
+    let out = repo.run(&args, None, &[])?;
+    if !out.status.success() {
+        let error = explain(action, &out);
+        if stashed {
+            // HEAD has not moved and the work tree is clean, so the changes go back as they were.
+            if !repo.succeeds(&["stash", "pop", "--index", "-q"])? {
+                return Err(tr!(
+                    format!("{error}\n尚未提交的改动还在 Git 的储藏里，可以在终端用 git stash pop 恢复。"),
+                    format!("{error}\nThe uncommitted changes are still stashed; to restore them, run git stash pop in a terminal.")
+                ));
+            }
+        } else if let Some(files) = overwritten(&out) {
+            // Changes on a detached HEAD have no branch to be left on.
+            if let Some(branch) = repo.value(&["symbolic-ref", "--short", "-q", "HEAD"])? {
+                return Ok(Switched::Blocked { branch, files });
+            }
+        }
+        return Err(error);
     }
+    let kept = match target {
+        SwitchTarget::Local { name } => restore_left(&repo, name)?,
+        _ => None,
+    };
+    Ok(Switched::Done { kept })
+}
+
+/// The files whose uncommitted changes `git switch` would have overwritten, if that is why
+/// it failed. Git lists them each on a line of its own, after a tab.
+fn overwritten(out: &Output) -> Option<Vec<String>> {
+    let text = String::from_utf8_lossy(&out.stderr);
+    if !text.contains("would be overwritten by checkout")
+        && !text.contains("would be removed by checkout")
+    {
+        return None;
+    }
+    Some(
+        text.lines()
+            .filter_map(|line| line.strip_prefix('\t'))
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// Stashes every uncommitted change, untracked files included, as left on the branch
+/// checked out. Resolves to whether there was anything to stash.
+fn leave_changes(repo: &Repo, action: &str) -> Result<bool, String> {
+    let branch = repo.branch(action)?;
+    let top = || repo.value(&["rev-parse", "-q", "--verify", "refs/stash"]);
+    let before = top()?;
+    let message = crate::branches::left_message(&branch);
+    repo.check(
+        action,
+        &["stash", "push", "--include-untracked", "-m", &message],
+        None,
+        &[],
+    )?;
+    Ok(top()? != before)
+}
+
+/// Brings back the changes left on `branch` when switching away from it, but only when that
+/// cannot conflict: HEAD is where it was then, and none of the files they touch has changed
+/// since. Otherwise they stay stashed; the message says why, and how to restore them.
+fn restore_left(repo: &Repo, branch: &str) -> Result<Option<String>, String> {
+    let Some(left) = crate::branches::left(repo.root)?
+        .into_iter()
+        .find(|left| left.branch == branch)
+    else {
+        return Ok(None);
+    };
+    let head = repo.value(&["rev-parse", "-q", "--verify", "HEAD"])?;
+    let reason = if head.as_deref() != Some(left.base.as_str()) {
+        tr!(
+            "分支在那之后有了新的提交",
+            "the branch has new commits since then"
+        )
+        .to_owned()
+    } else if touches_changes(repo, &left)? {
+        tr!(
+            "其中有的文件现在又有了改动",
+            "some of those files have changed since"
+        )
+        .to_owned()
+    } else {
+        let out = repo.run(
+            &["stash", "pop", "--index", "-q", &left.reference],
+            None,
+            &[],
+        )?;
+        if out.status.success() {
+            return Ok(None);
+        }
+        String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .map(str::trim)
+            .rfind(|line| !line.is_empty())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let reference = &left.reference;
+    Ok(Some(tr!(
+        format!("留在 {branch} 上的改动没有恢复：{reason}。它们还在 Git 的储藏里，可以在终端用 git stash pop {reference} 恢复。"),
+        format!("The changes left on {branch} weren't brought back: {reason}. They are still stashed; to restore them, run git stash pop {reference} in a terminal.")
+    )))
+}
+
+/// Whether any file the stash would bring back has uncommitted changes now, or is an
+/// untracked file in the way.
+fn touches_changes(repo: &Repo, left: &crate::branches::Left) -> Result<bool, String> {
+    let names = |args: &[&str]| -> Result<Vec<String>, String> {
+        let out = repo.check(tr!("恢复改动", "Restore changes"), args, None, &[])?;
+        Ok(out
+            .split(|&b| b == 0)
+            .filter(|name| !name.is_empty())
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            .collect())
+    };
+    let (base, commit) = (left.base.as_str(), left.commit.as_str());
+    let index = format!("{commit}^2");
+    let mut stashed = names(&["diff", "--name-only", "-z", "--no-renames", base, commit])?;
+    stashed.extend(names(&[
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        base,
+        &index,
+    ])?);
+    if left.untracked {
+        let untracked = format!("{commit}^3");
+        stashed.extend(names(&["ls-tree", "-r", "--name-only", "-z", &untracked])?);
+    }
+    // Untracked folders are listed once, with a trailing slash.
+    let changed: Vec<String> = names(&[
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--untracked-files=normal",
+    ])?
+    .into_iter()
+    .filter_map(|entry| {
+        entry
+            .get(3..)
+            .map(|path| path.trim_end_matches('/').to_owned())
+    })
+    .collect();
+    Ok(stashed.iter().any(|path| {
+        changed.iter().any(|now| {
+            path == now
+                || path
+                    .strip_prefix(now.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }))
 }
 
 /// Restores one changed file to HEAD. The current work-tree copy goes to `trash` first,
@@ -1510,7 +1665,10 @@ mod tests {
         let target = SwitchTarget::Remote {
             name: "origin/feature".into(),
         };
-        with_repo(&mine, |r| switch(r, &target)).unwrap();
+        assert_eq!(
+            with_repo(&mine, |r| switch(r, &target, false)).unwrap(),
+            Switched::Done { kept: None }
+        );
         let listed = crate::branches::list(&mine).unwrap();
         assert_eq!(listed.current.as_deref(), Some("feature"));
         assert!(mine.join("f.txt").exists());
@@ -1520,7 +1678,7 @@ mod tests {
         let created = SwitchTarget::New {
             name: "topic/x".into(),
         };
-        with_repo(&mine, |r| switch(r, &created)).unwrap();
+        with_repo(&mine, |r| switch(r, &created, false)).unwrap();
         assert_eq!(
             crate::branches::list(&mine).unwrap().current.as_deref(),
             Some("topic/x")
@@ -1539,25 +1697,201 @@ mod tests {
             },
         ] {
             assert!(
-                with_repo(&mine, |r| switch(r, &refused)).is_err(),
+                with_repo(&mine, |r| switch(r, &refused, false)).is_err(),
                 "{refused:?}"
             );
         }
 
-        // An edit that switching would overwrite stops it, with a message saying why.
+        // An edit that switching would overwrite stops it, and the result says which.
         write(&mine, "f.txt", "edited\n");
         let back = SwitchTarget::Local {
             name: "main".into(),
         };
-        let error = with_repo(&mine, |r| switch(r, &back)).unwrap_err();
-        assert!(
-            error.contains("提交或放弃") || error.contains("Commit or discard"),
-            "{error}"
+        assert_eq!(
+            with_repo(&mine, |r| switch(r, &back, false)).unwrap(),
+            Switched::Blocked {
+                branch: "topic/x".into(),
+                files: paths(&["f.txt"]),
+            }
         );
         assert_eq!(
             crate::branches::list(&mine).unwrap().current.as_deref(),
             Some("topic/x")
         );
+        assert_eq!(status(&mine), "M f.txt");
+    }
+
+    /// A repository whose `other` branch changes `shared.txt` and adds `new.txt`, checked
+    /// out on `main` with edits that switching to `other` would overwrite: a change to
+    /// `shared.txt`, an untracked `new.txt`, and a staged `staged.txt`; and an untracked
+    /// nested repository, which stashing leaves alone.
+    fn blocked_switch() -> Fixture {
+        let fixture = repository(&[("shared.txt", "shared\n")]);
+        let root = &fixture.root;
+        git(root, &["switch", "-q", "-c", "other"]);
+        write(root, "shared.txt", "other\n");
+        write(root, "new.txt", "other\n");
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "other"]);
+        git(root, &["switch", "-q", "main"]);
+        write(root, "shared.txt", "mine\n");
+        write(root, "new.txt", "mine\n");
+        write(root, "staged.txt", "staged\n");
+        git(root, &["add", "staged.txt"]);
+        write(root, "inner/x.txt", "x\n");
+        git(&root.join("inner"), &["init", "-q"]);
+        fixture
+    }
+
+    fn lines(text: String) -> Vec<String> {
+        let mut lines: Vec<String> = text.lines().map(|l| l.trim().to_owned()).collect();
+        lines.sort();
+        lines
+    }
+
+    fn left_on(root: &Path, branch: &str) -> bool {
+        let listed = crate::branches::list(root).unwrap();
+        listed.local.iter().any(|b| b.name == branch && b.left)
+    }
+
+    #[test]
+    fn leaves_changes_on_a_branch_and_brings_them_back() {
+        let fixture = blocked_switch();
+        let root = &fixture.root;
+        let before = lines(status(root));
+        let other = SwitchTarget::Local {
+            name: "other".into(),
+        };
+        let main = SwitchTarget::Local {
+            name: "main".into(),
+        };
+        let Switched::Blocked { branch, mut files } =
+            with_repo(root, |r| switch(r, &other, false)).unwrap()
+        else {
+            panic!("the switch should have been blocked");
+        };
+        files.sort();
+        assert_eq!(
+            (branch.as_str(), files),
+            ("main", paths(&["new.txt", "shared.txt"]))
+        );
+        assert_eq!(lines(status(root)), before);
+
+        // Every uncommitted change stays behind; the nested repository is not touched.
+        assert_eq!(
+            with_repo(root, |r| switch(r, &other, true)).unwrap(),
+            Switched::Done { kept: None }
+        );
+        assert_eq!(git(root, &["branch", "--show-current"]), "other");
+        assert_eq!(status(root), "?? inner/");
+        assert_eq!(
+            fs::read_to_string(root.join("shared.txt")).unwrap(),
+            "other\n"
+        );
+        assert!(root.join("inner/.git").exists());
+        assert!(left_on(root, "main"));
+
+        // Coming back brings them back, staged ones staged.
+        assert_eq!(
+            with_repo(root, |r| switch(r, &main, false)).unwrap(),
+            Switched::Done { kept: None }
+        );
+        assert_eq!(lines(status(root)), before);
+        assert_eq!(fs::read_to_string(root.join("new.txt")).unwrap(), "mine\n");
+        assert_eq!(git(root, &["stash", "list"]), "");
+        assert!(!left_on(root, "main"));
+    }
+
+    #[test]
+    fn keeps_left_changes_stashed_when_bringing_them_back_could_conflict() {
+        let fixture = blocked_switch();
+        let root = &fixture.root;
+        let before = lines(status(root));
+        let base = git(root, &["rev-parse", "HEAD"]);
+        let other = SwitchTarget::Local {
+            name: "other".into(),
+        };
+        let main = SwitchTarget::Local {
+            name: "main".into(),
+        };
+        with_repo(root, |r| switch(r, &other, true)).unwrap();
+
+        // `main` moved on while they were away.
+        git(root, &["branch", "-f", "main", "other"]);
+        let Switched::Done { kept: Some(kept) } =
+            with_repo(root, |r| switch(r, &main, false)).unwrap()
+        else {
+            panic!("the changes should have stayed stashed");
+        };
+        assert!(kept.contains("git stash pop stash@{0}"), "{kept}");
+        assert!(
+            kept.contains("新的提交") || kept.contains("new commits"),
+            "{kept}"
+        );
+        assert_eq!(status(root), "?? inner/");
+        assert!(left_on(root, "main"));
+
+        // A file they touch has changed again, though switching carried it along.
+        with_repo(root, |r| switch(r, &other, false)).unwrap();
+        git(root, &["branch", "-f", "main", &base]);
+        write(root, "staged.txt", "again\n");
+        let Switched::Done { kept: Some(kept) } =
+            with_repo(root, |r| switch(r, &main, false)).unwrap()
+        else {
+            panic!("the changes should have stayed stashed");
+        };
+        assert!(
+            kept.contains("又有了改动") || kept.contains("changed since"),
+            "{kept}"
+        );
+
+        // With that out of the way, they come back.
+        fs::remove_file(root.join("staged.txt")).unwrap();
+        with_repo(root, |r| switch(r, &other, false)).unwrap();
+        assert_eq!(
+            with_repo(root, |r| switch(r, &main, false)).unwrap(),
+            Switched::Done { kept: None }
+        );
+        assert_eq!(lines(status(root)), before);
+    }
+
+    #[test]
+    fn puts_left_changes_back_when_the_switch_fails() {
+        let fixture = blocked_switch();
+        let root = &fixture.root;
+        let before = lines(status(root));
+        // Tracking `origin/other` would make a second local `other`.
+        let other = git(root, &["rev-parse", "other"]);
+        git(root, &["update-ref", "refs/remotes/origin/other", &other]);
+        let target = SwitchTarget::Remote {
+            name: "origin/other".into(),
+        };
+        let error = with_repo(root, |r| switch(r, &target, true)).unwrap_err();
+        assert!(
+            error.contains("已经有同名") || error.contains("already exists"),
+            "{error}"
+        );
+        assert_eq!(git(root, &["branch", "--show-current"]), "main");
+        assert_eq!(lines(status(root)), before);
+        assert_eq!(git(root, &["stash", "list"]), "");
+    }
+
+    #[test]
+    fn explains_a_blocked_switch_on_a_detached_head() {
+        let fixture = blocked_switch();
+        let root = &fixture.root;
+        git(root, &["switch", "-q", "--detach"]);
+        let other = SwitchTarget::Local {
+            name: "other".into(),
+        };
+        let error = with_repo(root, |r| switch(r, &other, false)).unwrap_err();
+        assert!(
+            error.contains("提交或放弃") || error.contains("Commit or discard"),
+            "{error}"
+        );
+        // And there is no branch to leave them on.
+        assert!(with_repo(root, |r| switch(r, &other, true)).is_err());
+        assert_eq!(git(root, &["stash", "list"]), "");
     }
 
     #[test]

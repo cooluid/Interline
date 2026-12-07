@@ -94,3 +94,85 @@ test("有未保存的编辑时先确认，取消就不切换", async ({ page }) 
   await expect(page.locator("#branch")).toHaveText("main");
   await expect(page.locator("#status")).toHaveText("尚未保存");
 });
+
+test("切换会覆盖未提交的改动时，可以把改动留在当前分支，切回来再恢复", async ({
+  page,
+}) => {
+  await openFixture(page);
+  const changed = page.getByRole("treeitem", { name: "large.txt" });
+  await expect(changed).toBeVisible();
+  await page.evaluate(() =>
+    window.fixture.blockSwitch(["large.txt", "short.txt"]),
+  );
+  await openBranches(page);
+  await panel(page).locator('[data-branch="feature/login"]').click();
+  await expect(page.locator("#branch")).toHaveText("feature/login");
+  expect(await page.evaluate(() => window.fixture.prompts())).toBe(1);
+  const question = await page.evaluate(() => window.fixture.lastPrompt());
+  expect(question).toContain(
+    "切换到 feature/login 会覆盖这些文件里尚未提交的改动：\n· large.txt\n· short.txt",
+  );
+  expect(question).toContain("留在 main 上");
+  expect(await switched(page)).toMatchObject({
+    target: { kind: "local", name: "feature/login" },
+    leave: true,
+  });
+  await expect(changed).toBeHidden();
+
+  // The branch shows that changes wait on it; switching back brings them, without asking.
+  await openBranches(page);
+  await expect(
+    panel(page).locator('[data-branch="main"] .branch-meta'),
+  ).toContainText("留有改动");
+  await panel(page).locator('[data-branch="main"]').click();
+  await expect(page.locator("#branch")).toHaveText("main");
+  await expect(changed).toBeVisible();
+  expect(await page.evaluate(() => window.fixture.prompts())).toBe(1);
+  expect(await switched(page)).toMatchObject({ leave: false });
+});
+
+test("不愿留下改动就不切换", async ({ page }) => {
+  await openFixture(page);
+  await page.evaluate(() => {
+    window.fixture.blockSwitch(["large.txt"]);
+    window.fixture.answerConfirm(false);
+  });
+  await openBranches(page);
+  await panel(page).locator('[data-branch="feature/login"]').click();
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.prompts()))
+    .toBe(1);
+  expect(
+    (await page.evaluate(() => window.fixture.calls())).filter(
+      (command) => command === "switch_branch",
+    ),
+  ).toHaveLength(1);
+  await expect(page.locator("#branch")).toHaveText("main");
+  await expect(page.getByRole("treeitem", { name: "large.txt" })).toBeVisible();
+});
+
+test("留下的改动没能恢复时说明原因", async ({ page }) => {
+  await openFixture(page);
+  const kept =
+    "留在 feature/login 上的改动没有恢复：分支在那之后有了新的提交。";
+  await page.evaluate(
+    (message) => window.fixture.warnNext("switch_branch", message),
+    kept,
+  );
+  await openBranches(page);
+  await panel(page).locator('[data-branch="feature/login"]').click();
+  await expect(page.locator("#branch")).toHaveText("feature/login");
+  await expect(page.locator("#error")).toContainText(kept);
+});
+
+test("分支太多时说明只列出了一部分", async ({ page }) => {
+  await openFixture(page);
+  await page.evaluate(() => window.fixture.truncateBranches());
+  await openBranches(page);
+  const note = panel(page).locator(".branch-note");
+  await expect(note).toHaveText("分支太多，只列出了最近有提交的一部分。");
+  // Also when nothing listed matches, since the branch may be among those left out.
+  await page.keyboard.type("zzz");
+  await expect(note).toHaveText(["分支太多，只列出了最近有提交的一部分。"]);
+  await expect(options(page)).toHaveText(["新建分支“zzz”"]);
+});

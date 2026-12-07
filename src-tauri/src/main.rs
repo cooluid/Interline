@@ -524,11 +524,12 @@ async fn list_branches(
 async fn switch_branch(
     root: String,
     target: repository::SwitchTarget,
+    leave: bool,
     window: tauri::Window,
     state: State<'_, Session>,
-) -> Result<(), String> {
+) -> Result<repository::Switched, String> {
     operation(&window, &state, &root, move |repo| {
-        repository::switch(repo, &target)
+        repository::switch(repo, &target, leave)
     })
     .await
 }

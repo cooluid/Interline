@@ -113,6 +113,11 @@ const remoteBranches = [
   "origin/feature/login",
   "origin/release-1.0",
 ];
+/** Files whose changes switching would overwrite, until they are left on a branch. */
+let blockedFiles: string[] | null = null;
+/** The changes left on each branch, stashed until it is switched to again. */
+const leftOn = new Map<string, Record<string, Change>>();
+let branchesTruncated = false;
 
 /** The branch's history, newest first: 260 commits, so that it reads in pages. */
 const hashOf = (n: number) => n.toString(16).padStart(40, "0");
@@ -183,6 +188,7 @@ let modelSettings: ModelSettings | null = options.has("model")
   : null;
 let confirmAnswer = true;
 let prompts = 0;
+let lastPrompt = "";
 const calls: { command: string; args: Record<string, unknown> }[] = [];
 const failures = new Map<string, string>();
 const warnings = new Map<string, string>();
@@ -247,6 +253,12 @@ const fixture = {
   changed: () => emit("workspace-changed", root),
   answerConfirm: (answer: boolean) => void (confirmAnswer = answer),
   prompts: () => prompts,
+  /** The text of the last confirmation the app asked for. */
+  lastPrompt: () => lastPrompt,
+  /** Makes switching branches refuse to overwrite the changes to `files`. */
+  blockSwitch: (files: string[]) => void (blockedFiles = files),
+  /** Lists the branches as if there were more than the backend reads. */
+  truncateBranches: () => void (branchesTruncated = true),
   /** Languages the interface set on the backend, in order. */
   locales: () => [...locales],
   /** Commands received, without the read-only ones. */
@@ -533,6 +545,7 @@ mockIPC(
           ...entry,
           time: now() - (i + 1) * 5 * hour,
           subject: `Work on ${entry.name}`,
+          left: leftOn.has(entry.name),
         }));
         return {
           current: branch.branch,
@@ -545,13 +558,25 @@ mockIPC(
             gone: false,
             time: now() - (i + 1) * 24 * hour,
             subject: `Latest on ${name}`,
+            left: false,
           })),
-          truncated: false,
+          truncated: branchesTruncated,
         };
       }
       case "switch_branch": {
         const target = input.target as { kind: string; name: string };
+        if (blockedFiles && !input.leave)
+          return operation(command, () => {}).then(() => ({
+            kind: "blocked",
+            branch: branch.branch,
+            files: blockedFiles,
+          }));
         return operation(command, () => {
+          if (input.leave) {
+            leftOn.set(branch.branch!, { ...changes });
+            for (const path of Object.keys(changes)) delete changes[path];
+            blockedFiles = null;
+          }
           const name =
             target.kind === "remote"
               ? target.name.slice(target.name.indexOf("/") + 1)
@@ -565,7 +590,12 @@ mockIPC(
               gone: false,
             });
           branch.branch = name;
-        });
+          const left = leftOn.get(name);
+          if (target.kind === "local" && left) {
+            Object.assign(changes, left);
+            leftOn.delete(name);
+          }
+        }).then((kept) => ({ kind: "done", kept }));
       }
       case "read_log": {
         const skip = input.skip as number;
@@ -642,6 +672,7 @@ mockIPC(
         return null;
       case "plugin:dialog|message": {
         prompts++;
+        lastPrompt = input.message as string;
         const [ok, cancel] = (
           input.buttons as { OkCancelCustom: [string, string] }
         ).OkCancelCustom;

@@ -1,4 +1,4 @@
-import { api, type SwitchTarget } from "./api";
+import { api, type SwitchTarget, type Switched } from "./api";
 import { t } from "./i18n";
 import type { DocumentSession } from "./document-session";
 import type { Workspace } from "./workspace";
@@ -8,6 +8,20 @@ export type OperationKind =
 
 /** What the status bar says while an operation runs. */
 export const operationLabels = (kind: OperationKind) => t(`operation.${kind}`);
+
+/** At most this many of the files a switch would overwrite are named when asking. */
+const NAMED_FILES = 8;
+
+/** Asks whether to leave the uncommitted changes on `branch` so that the switch can go on. */
+function leaveQuestion(target: SwitchTarget, branch: string, files: string[]) {
+  const named = files.slice(0, NAMED_FILES).map((path) => `· ${path}`);
+  if (files.length > NAMED_FILES)
+    named.push(t("switch.blocked.more", { count: files.length - NAMED_FILES }));
+  const blocked = files.length
+    ? `${t("switch.blocked.files", { target: target.name })}\n${named.join("\n")}`
+    : t("switch.blocked", { target: target.name });
+  return `${blocked}\n\n${t("switch.leave.question", { branch })}`;
+}
 
 /** Matches `cancelled()` in `src-tauri/src/repository.rs`, in both languages. */
 export const CANCELLED = ["操作已取消", "Operation cancelled"];
@@ -127,11 +141,36 @@ export class Operations {
 
   /**
    * Switches branches. The open file may change on disk, so its unsaved edits are dealt
-   * with first, and it is read again afterwards.
+   * with first, and it is read again afterwards. When the switch would overwrite changes
+   * not committed yet, offers to leave them all on the branch checked out, stashed until
+   * it is switched to again.
    */
   async switchBranch(target: SwitchTarget) {
     if (this.busy || !(await this.doc.canLeave())) return false;
-    return this.run("switch", (root) => api.switchBranch(root, target), true);
+    let result = await this.switchOnce(target, false);
+    if (result?.kind === "blocked") {
+      const leave = await this.host.confirm(
+        leaveQuestion(target, result.branch, result.files),
+        t("switch.leave.ok"),
+      );
+      if (!leave) return false;
+      result = await this.switchOnce(target, true);
+    }
+    if (result?.kind !== "done") return false;
+    if (result.kept) this.host.notify(result.kept);
+    return true;
+  }
+
+  private async switchOnce(target: SwitchTarget, leave: boolean) {
+    let result: Switched | undefined;
+    await this.run(
+      "switch",
+      async (root) => {
+        result = await api.switchBranch(root, target, leave);
+      },
+      true,
+    );
+    return result;
   }
 
   async discard() {

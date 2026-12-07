@@ -224,6 +224,18 @@ export const en: Record<keyof typeof zh, Message> = {
   "branches.loading": "Reading the branches…",
   "branches.none": "No matching branches",
   "branches.gone": "gone from the remote",
+  "branches.left": "changes left here",
+  "branches.truncated":
+    "Too many branches: only the most recently committed are listed.",
+  "switch.blocked":
+    "Switching to {target} would overwrite changes that aren't committed yet.",
+  "switch.blocked.files":
+    "Switching to {target} would overwrite changes to these files that aren't committed yet:",
+  "switch.blocked.more": ({ count }) =>
+    `and ${plural(count, "more file", "more files")}`,
+  "switch.leave.question":
+    "You can leave all uncommitted changes, new files included, on {branch} and then switch. They come back when you switch to {branch} here again.",
+  "switch.leave.ok": "Leave Changes and Switch",
   "operation.discard": "Discarding…",
   "closeBlocked.commit":
     "A commit is in progress. Wait for it, or cancel it, before closing the window.",

@@ -147,6 +147,8 @@ export interface Branch {
   /** When its last commit was made, in seconds since 1970. */
   time: number;
   subject: string;
+  /** Uncommitted changes were left on it when switching away, and are stashed till it's back. */
+  left: boolean;
 }
 export interface Branches {
   /** The branch checked out; null when HEAD is detached. */
@@ -160,6 +162,14 @@ export interface SwitchTarget {
   kind: "local" | "remote" | "new";
   name: string;
 }
+/**
+ * What came of switching: done, with why changes left on that branch earlier stay stashed,
+ * if they do; or nothing changed, because it would overwrite the uncommitted changes to
+ * `files`, which can be left on `branch`, the one checked out.
+ */
+export type Switched =
+  | { kind: "done"; kept: string | null }
+  | { kind: "blocked"; branch: string; files: string[] };
 
 export interface ModelSettings {
   provider: "deepSeek" | "custom";
@@ -207,8 +217,9 @@ export const api = {
     known: string | null,
   ) => invoke<Images>("read_images", { root, path, basePath, known }),
   listBranches: (root: string) => invoke<Branches>("list_branches", { root }),
-  switchBranch: (root: string, target: SwitchTarget) =>
-    invoke<void>("switch_branch", { root, target }),
+  /** `leave` stashes every uncommitted change as left on the branch checked out, first. */
+  switchBranch: (root: string, target: SwitchTarget, leave: boolean) =>
+    invoke<Switched>("switch_branch", { root, target, leave }),
   readLog: (root: string, skip: number, limit: number) =>
     invoke<LogPage>("read_log", { root, skip, limit }),
   readCommit: (root: string, hash: string) =>

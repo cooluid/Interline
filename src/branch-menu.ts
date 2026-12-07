@@ -156,12 +156,15 @@ export class BranchMenu {
       create.onclick = () => this.choose({ kind: "new", name: query });
       nodes.push(create);
     }
-    if (!nodes.length) {
-      const note = document.createElement("p");
-      note.className = "branch-note";
-      note.textContent = t("branches.none");
-      nodes.push(note);
-    }
+    const note = (text: string) => {
+      const node = document.createElement("p");
+      node.className = "branch-note";
+      node.textContent = text;
+      nodes.push(node);
+    };
+    if (!nodes.length) note(t("branches.none"));
+    // Searching only looks through what was listed, so a branch may be missing from it.
+    if (this.branches.truncated) note(t("branches.truncated"));
     this.list.replaceChildren(...nodes);
   }
 
@@ -183,6 +186,7 @@ export class BranchMenu {
     const meta = document.createElement("span");
     meta.className = "branch-meta";
     const parts: string[] = [];
+    if (branch.left) parts.push(t("branches.left"));
     if (branch.gone) parts.push(t("branches.gone"));
     else {
       if (branch.ahead) parts.push(`↑${branch.ahead}`);
