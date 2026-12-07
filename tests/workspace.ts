@@ -117,6 +117,8 @@ const otherBranches = [
 ];
 /** Branches checked out in other worktrees, and their folders. */
 const worktrees: Record<string, string> = { hotfix: "/work/demo-hotfix" };
+/** Worktree folders deleted without telling Git. */
+const goneFolders = new Set<string>();
 const remoteBranches = [
   "origin/main",
   "origin/feature/login",
@@ -268,6 +270,8 @@ const fixture = {
   blockSwitch: (files: string[]) => void (blockedFiles = files),
   /** Lists the branches as if there were more than the backend reads. */
   truncateBranches: () => void (branchesTruncated = true),
+  /** Deletes the folder of the worktree that has `branch` checked out, behind Git's back. */
+  loseWorktree: (branch: string) => void goneFolders.add(worktrees[branch]),
   /** Languages the interface set on the backend, in order. */
   locales: () => [...locales],
   /** Commands received, without the read-only ones. */
@@ -556,6 +560,7 @@ mockIPC(
           subject: `Work on ${entry.name}`,
           left: leftOn.has(entry.name),
           worktree: worktrees[entry.name] ?? null,
+          worktreeMissing: goneFolders.has(worktrees[entry.name]),
         }));
         return {
           current: branch.branch,
@@ -570,6 +575,7 @@ mockIPC(
             subject: `Latest on ${name}`,
             left: false,
             worktree: null,
+            worktreeMissing: false,
           })),
           truncated: branchesTruncated,
         };
@@ -608,6 +614,11 @@ mockIPC(
           }
         }).then((kept) => ({ kind: "done", kept }));
       }
+      case "prune_worktrees":
+        return operation(command, () => {
+          for (const [name, folder] of Object.entries(worktrees))
+            if (goneFolders.has(folder)) delete worktrees[name];
+        });
       case "read_log": {
         const skip = input.skip as number;
         const limit = input.limit as number;

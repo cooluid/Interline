@@ -228,6 +228,12 @@ export const en: Record<keyof typeof zh, Message> = {
   "branches.worktree": "in another worktree",
   "branches.worktreeTitle":
     "Checked out in another worktree: {folder}\nClick to open that folder in a new window",
+  "branches.worktreeGone": "worktree folder is gone",
+  "branches.worktreeGoneTitle":
+    "Git has it checked out in a worktree at {folder}, but that folder is gone\nClick to clean up the record and switch to it",
+  "switch.prune.question":
+    "Git has {branch} checked out in another worktree, but its folder is gone:\n{folder}\n\nGit can forget worktrees whose folders are gone (git worktree prune), and then switch. Only Git's records go; no files are touched. If the folder was only moved, reconnect it with git worktree repair in a terminal instead.",
+  "switch.prune.ok": "Clean Up and Switch",
   "branches.truncated":
     "Too many branches: only the most recently committed are listed.",
   "switch.blocked":

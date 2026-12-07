@@ -7,7 +7,8 @@ export interface BranchMenuHost {
   root(): string | undefined;
   /** Whether switching cannot start now: no repository, or an operation running. */
   busy(): boolean;
-  switchTo(target: SwitchTarget): void;
+  /** `goneWorktree`: Git has to forget that worktree, whose folder is gone, first. */
+  switchTo(target: SwitchTarget, goneWorktree?: string): void;
   /** Opens a folder in a window of its own, or brings forward the window that has it. */
   openWorktree(folder: string): void;
   error(error: unknown): void;
@@ -90,9 +91,9 @@ export class BranchMenu {
     if (refocus) this.trigger.focus();
   }
 
-  private choose(target: SwitchTarget) {
+  private choose(target: SwitchTarget, goneWorktree?: string) {
     this.hide();
-    this.host.switchTo(target);
+    this.host.switchTo(target, goneWorktree);
   }
 
   private openWorktree(folder: string) {
@@ -132,15 +133,17 @@ export class BranchMenu {
     if (shownLocal.length) {
       nodes.push(heading(t("branches.local")));
       for (const branch of shownLocal) {
-        // Git checks a branch out in one worktree at a time: it is used in that folder.
+        // Git checks a branch out in one worktree at a time: it is used in that folder,
+        // unless the folder is gone and Git only has to forget it.
         const elsewhere = branch.worktree;
+        const target: SwitchTarget = { kind: "local", name: branch.name };
         nodes.push(
           this.option(branch, branch.name === current, () =>
             branch.name === current
               ? this.hide()
-              : elsewhere
+              : elsewhere && !branch.worktreeMissing
                 ? this.openWorktree(elsewhere)
-                : this.choose({ kind: "local", name: branch.name }),
+                : this.choose(target, elsewhere ?? undefined),
           ),
         );
       }
@@ -154,8 +157,14 @@ export class BranchMenu {
           ),
         );
     }
+    // A remote branch of that name is tracked by picking it, not made anew from HEAD.
+    const taken =
+      locals.has(query) ||
+      remote.some(
+        (branch) => branch.name === query || localName(branch.name) === query,
+      );
     // Last, so that Enter after typing part of a name picks a branch, not a new one.
-    if (query && !locals.has(query)) {
+    if (query && !taken) {
       const create = document.createElement("button");
       create.type = "button";
       create.className = "branch-item branch-create";
@@ -190,7 +199,14 @@ export class BranchMenu {
     const lines = [branch.name];
     if (branch.subject) lines.push(branch.subject);
     if (branch.worktree)
-      lines.push(t("branches.worktreeTitle", { folder: branch.worktree }));
+      lines.push(
+        t(
+          branch.worktreeMissing
+            ? "branches.worktreeGoneTitle"
+            : "branches.worktreeTitle",
+          { folder: branch.worktree },
+        ),
+      );
     item.title = lines.join("\n");
     const mark = current ? icon("check") : document.createElement("i");
     mark.classList.add("branch-mark");
@@ -200,7 +216,14 @@ export class BranchMenu {
     const meta = document.createElement("span");
     meta.className = "branch-meta";
     const parts: string[] = [];
-    if (branch.worktree) parts.push(t("branches.worktree"));
+    if (branch.worktree)
+      parts.push(
+        t(
+          branch.worktreeMissing
+            ? "branches.worktreeGone"
+            : "branches.worktree",
+        ),
+      );
     if (branch.left) parts.push(t("branches.left"));
     if (branch.gone) parts.push(t("branches.gone"));
     else {

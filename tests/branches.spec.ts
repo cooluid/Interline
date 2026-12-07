@@ -47,6 +47,13 @@ test("点分支名列出本地和远程分支，可以查找", async ({ page }) 
     "origin/release-1.0",
     "新建分支“rel”",
   ]);
+  // A remote branch's name, short or in full, picks that branch; it is not made anew.
+  for (const name of ["release-1.0", "origin/release-1.0"]) {
+    await page.getByRole("searchbox").fill(name);
+    await expect(options(page).locator(".branch-name")).toHaveText([
+      "origin/release-1.0",
+    ]);
+  }
   await page.keyboard.press("Escape");
   await expect(panel(page)).toBeHidden();
   await expect(page.locator("#branch-button")).toBeFocused();
@@ -194,4 +201,36 @@ test("在另一个工作树里检出的分支，点一下打开那个文件夹",
   ).toEqual({ path: "/work/demo-hotfix" });
   expect(await switched(page)).toBeUndefined();
   await expect(page.locator("#branch")).toHaveText("main");
+});
+
+test("工作树文件夹已经不在时，确认后清理记录再切换", async ({ page }) => {
+  await openFixture(page);
+  await page.evaluate(() => {
+    window.fixture.loseWorktree("hotfix");
+    window.fixture.answerConfirm(false);
+  });
+  await openBranches(page);
+  const hotfix = panel(page).locator('[data-branch="hotfix"]');
+  await expect(hotfix.locator(".branch-meta")).toContainText(
+    "工作树文件夹已不存在",
+  );
+  await hotfix.click();
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.prompts()))
+    .toBe(1);
+  expect(await page.evaluate(() => window.fixture.lastPrompt())).toContain(
+    "/work/demo-hotfix",
+  );
+  expect(await page.evaluate(() => window.fixture.calls())).not.toContain(
+    "prune_worktrees",
+  );
+  await expect(page.locator("#branch")).toHaveText("main");
+
+  await page.evaluate(() => window.fixture.answerConfirm(true));
+  await openBranches(page);
+  await hotfix.click();
+  await expect(page.locator("#branch")).toHaveText("hotfix");
+  const calls = await page.evaluate(() => window.fixture.calls());
+  expect(calls.slice(-2)).toEqual(["prune_worktrees", "switch_branch"]);
+  expect(calls).not.toContain("new_window");
 });

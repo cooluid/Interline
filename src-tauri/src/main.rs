@@ -535,6 +535,15 @@ async fn switch_branch(
 }
 
 #[tauri::command]
+async fn prune_worktrees(
+    root: String,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<(), String> {
+    operation(&window, &state, &root, repository::prune_worktrees).await
+}
+
+#[tauri::command]
 async fn open_link(url: String) -> Result<(), String> {
     blocking(move || links::open(&url)).await
 }
@@ -708,6 +717,7 @@ fn main() {
             read_log,
             list_branches,
             switch_branch,
+            prune_worktrees,
             read_commit,
             read_commit_document,
             read_commit_images,

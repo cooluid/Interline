@@ -53,7 +53,6 @@ export class Operations {
     return !!this.running || this.doc.saving;
   }
 
-  /** Whether the running operation can be stopped midway; discarding is quick and is not. */
   /** Discarding and switching branches are quick, and stopping them midway is not safe. */
   get cancellable() {
     return (
@@ -143,11 +142,24 @@ export class Operations {
    * Switches branches. The open file may change on disk, so its unsaved edits are dealt
    * with first, and it is read again afterwards. When the switch would overwrite changes
    * not committed yet, offers to leave them all on the branch checked out, stashed until
-   * it is switched to again.
+   * it is switched to again. `goneWorktree` is the folder, no longer there, of a worktree
+   * that Git still counts the branch as checked out in: Git has to forget it first.
    */
-  async switchBranch(target: SwitchTarget) {
-    if (this.busy || !(await this.doc.canLeave())) return false;
-    let result = await this.switchOnce(target, false);
+  async switchBranch(target: SwitchTarget, goneWorktree?: string) {
+    if (this.busy) return false;
+    if (
+      goneWorktree &&
+      !(await this.host.confirm(
+        t("switch.prune.question", {
+          branch: target.name,
+          folder: goneWorktree,
+        }),
+        t("switch.prune.ok"),
+      ))
+    )
+      return false;
+    if (!(await this.doc.canLeave())) return false;
+    let result = await this.switchOnce(target, false, !!goneWorktree);
     if (result?.kind === "blocked") {
       const leave = await this.host.confirm(
         leaveQuestion(target, result.branch, result.files),
@@ -161,11 +173,16 @@ export class Operations {
     return true;
   }
 
-  private async switchOnce(target: SwitchTarget, leave: boolean) {
+  private async switchOnce(
+    target: SwitchTarget,
+    leave: boolean,
+    prune = false,
+  ) {
     let result: Switched | undefined;
     await this.run(
       "switch",
       async (root) => {
+        if (prune) await api.pruneWorktrees(root);
         result = await api.switchBranch(root, target, leave);
       },
       true,

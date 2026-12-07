@@ -29,6 +29,9 @@ pub struct Branch {
     /// The folder of another worktree that has it checked out. Git checks a branch out in
     /// one worktree at a time, so it can't be switched to here.
     pub worktree: Option<String>,
+    /// That folder is gone, deleted without `git worktree remove`: Git still counts the
+    /// branch as checked out there until `git worktree prune` forgets it.
+    pub worktree_missing: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -165,6 +168,9 @@ pub fn list(root: &Path) -> Result<Branches, String> {
             continue;
         }
         let (ahead, behind, gone) = tracking(track);
+        // The branch checked out here is in this worktree's folder.
+        let worktree = (local && !worktree.is_empty() && branches.current.as_deref() != Some(name))
+            .then(|| worktree.to_owned());
         list.push(Branch {
             name: name.to_owned(),
             upstream: (!upstream.is_empty()).then(|| upstream.to_owned()),
@@ -174,9 +180,10 @@ pub fn list(root: &Path) -> Result<Branches, String> {
             time: time.trim().parse().unwrap_or(0),
             subject: subject.to_owned(),
             left: local && with_left.contains(name),
-            // The branch checked out here is in this worktree's folder.
-            worktree: (local && !worktree.is_empty() && branches.current.as_deref() != Some(name))
-                .then(|| worktree.to_owned()),
+            worktree_missing: worktree
+                .as_deref()
+                .is_some_and(|folder| !Path::new(folder).exists()),
+            worktree,
         });
     }
     Ok(branches)

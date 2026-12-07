@@ -99,7 +99,8 @@ const autoFetch = new AutoFetch(workspace, operations, {
 new BranchMenu({
   root: () => workspace.root,
   busy: () => operations.busy || !workspace.project?.git,
-  switchTo: (target) => run(() => operations.switchBranch(target)),
+  switchTo: (target, goneWorktree) =>
+    run(() => operations.switchBranch(target, goneWorktree)),
   openWorktree: (folder) => run(() => openInNewWindow(folder)),
   error: (error) => showError(error),
 });

@@ -216,6 +216,12 @@ export const zh = {
   "branches.worktree": "在另一个工作树",
   "branches.worktreeTitle":
     "已在另一个工作树中检出：{folder}\n点一下在新窗口中打开那个文件夹",
+  "branches.worktreeGone": "工作树文件夹已不存在",
+  "branches.worktreeGoneTitle":
+    "Git 记录它在 {folder} 的工作树里检出，但那个文件夹已经不在了\n点一下清理这条记录并切换过去",
+  "switch.prune.question":
+    "Git 记录 {branch} 检出在另一个工作树里，但那个文件夹已经不在了：\n{folder}\n\n可以让 Git 忘掉文件夹已经不在的工作树（git worktree prune），再切换过去。这只删除 Git 的记录，不会动任何文件。如果文件夹只是移到了别处，请先在终端用 git worktree repair 重新关联，不要清理。",
+  "switch.prune.ok": "清理并切换",
   "branches.truncated": "分支太多，只列出了最近有提交的一部分。",
   "switch.blocked": "切换到 {target} 会覆盖尚未提交的改动。",
   "switch.blocked.files": "切换到 {target} 会覆盖这些文件里尚未提交的改动：",

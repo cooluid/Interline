@@ -151,6 +151,8 @@ export interface Branch {
   left: boolean;
   /** The folder of another worktree that has it checked out, so it can't be switched to here. */
   worktree: string | null;
+  /** That folder is gone: Git counts the branch as checked out there till it prunes worktrees. */
+  worktreeMissing: boolean;
 }
 export interface Branches {
   /** The branch checked out; null when HEAD is detached. */
@@ -222,6 +224,8 @@ export const api = {
   /** `leave` stashes every uncommitted change as left on the branch checked out, first. */
   switchBranch: (root: string, target: SwitchTarget, leave: boolean) =>
     invoke<Switched>("switch_branch", { root, target, leave }),
+  /** Forgets worktrees whose folders are gone, as `git worktree prune` does. */
+  pruneWorktrees: (root: string) => invoke<void>("prune_worktrees", { root }),
   readLog: (root: string, skip: number, limit: number) =>
     invoke<LogPage>("read_log", { root, skip, limit }),
   readCommit: (root: string, hash: string) =>

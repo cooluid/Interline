@@ -1017,6 +1017,15 @@ pub fn switch(repo: &Repo, target: &SwitchTarget, leave: bool) -> Result<Switche
     Ok(Switched::Done { kept })
 }
 
+/// Forgets the worktrees whose folders are gone, as `git worktree prune` does, so that the
+/// branches Git still counts as checked out there can be checked out here. Only Git's
+/// records of them go; locked worktrees, such as ones on a drive not connected, stay.
+pub fn prune_worktrees(repo: &Repo) -> Result<(), String> {
+    let action = tr!("清理工作树记录", "Clean up worktrees");
+    repo.check(action, &["worktree", "prune"], None, &[])
+        .map(drop)
+}
+
 /// The files whose uncommitted changes `git switch` would have overwritten, if that is why
 /// it failed. Git lists them each on a line of its own, after a tab.
 fn overwritten(out: &Output) -> Option<Vec<String>> {
@@ -1916,6 +1925,12 @@ mod tests {
         // Seen from the other worktree, it is `main` that is elsewhere.
         assert_eq!(worktree(&folder, "side"), None);
         assert_eq!(worktree(&folder, "main").as_deref(), root.to_str());
+        let missing = |name: &str| {
+            let listed = crate::branches::list(root).unwrap();
+            let branch = listed.local.into_iter().find(|b| b.name == name).unwrap();
+            branch.worktree_missing
+        };
+        assert!(!missing("side"));
 
         let side = SwitchTarget::Local {
             name: "side".into(),
@@ -1927,6 +1942,18 @@ mod tests {
         );
         assert!(error.contains(folder_name), "{error}");
         assert_eq!(git(root, &["branch", "--show-current"]), "main");
+
+        // A folder deleted by hand still holds the branch, until Git forgets the worktree.
+        fs::remove_dir_all(&folder).unwrap();
+        assert!(missing("side"));
+        assert!(with_repo(root, |r| switch(r, &side, false)).is_err());
+        with_repo(root, prune_worktrees).unwrap();
+        assert_eq!(worktree(root, "side"), None);
+        assert_eq!(
+            with_repo(root, |r| switch(r, &side, false)).unwrap(),
+            Switched::Done { kept: None }
+        );
+        assert_eq!(git(root, &["branch", "--show-current"]), "side");
         // Older versions of Git put it another way.
         assert_eq!(
             elsewhere("fatal: 'side' is already checked out at '/some/folder'\n"),
