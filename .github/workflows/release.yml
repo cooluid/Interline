@@ -1,0 +1,105 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 builds a signed, notarized universal macOS app and puts it
+# in a draft release with the update manifest. Installed copies see the update only once
+# the draft is published. Running the workflow by hand builds and checks the same files
+# without a release, to try the signing setup.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  macos:
+    name: macOS (universal)
+    runs-on: macos-latest
+    env:
+      BUNDLE: src-tauri/target/universal-apple-darwin/release/bundle
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Version matches the tag
+        run: |
+          npm run check:version
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in package.json"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+
+      - name: Build, sign and notarize
+        env:
+          # Developer ID Application certificate, exported as .p12 and base64-encoded.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          # Notarization: the Apple ID, an app-specific password for it, and the team.
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Signs the update archive; its public key is in tauri.conf.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: >
+          npm run tauri build --
+          --target universal-apple-darwin
+          --bundles app,dmg
+          --config src-tauri/tauri.release.conf.json
+
+      - name: Check the code signature and notarization
+        run: |
+          app="$BUNDLE/macos/Interline.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --display --verbose=2 "$app" 2>&1 | tee "$RUNNER_TEMP/codesign.txt"
+          grep -q "^Authority=Developer ID Application" "$RUNNER_TEMP/codesign.txt" ||
+            { echo "::error::The app is not signed with a Developer ID certificate"; exit 1; }
+          xcrun stapler validate "$app"
+
+      - name: Gather the release files
+        run: |
+          mkdir dist-release
+          name="Interline_${VERSION}_universal"
+          cp "$BUNDLE/dmg/${name}.dmg" "dist-release/${name}.dmg"
+          cp "$BUNDLE/macos/Interline.app.tar.gz" "dist-release/${name}.app.tar.gz"
+          cp "$BUNDLE/macos/Interline.app.tar.gz.sig" "dist-release/${name}.app.tar.gz.sig"
+          node scripts/update-manifest.mjs \
+            "dist-release/${name}.app.tar.gz" \
+            "dist-release/${name}.app.tar.gz.sig" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/${name}.app.tar.gz" \
+            dist-release/latest.json
+
+      - name: Keep the files (manual run)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Interline-${{ env.VERSION }}
+          path: dist-release/
+          retention-days: 7
+
+      - name: Create a draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" dist-release/*
+          --draft
+          --title "Interline $VERSION"
+          --generate-notes
+          --verify-tag

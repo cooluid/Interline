@@ -35,6 +35,7 @@ import { BranchMenu } from "./branch-menu";
 import { forgetProject, onRecentChange, rememberProject } from "./recent";
 import { SettingsDialog } from "./settings-dialog";
 import { describeSidebar, setUpSidebar, toggleSidebar } from "./sidebar";
+import { Updates } from "./updates";
 import { View } from "./view";
 import { Workspace, type Scope } from "./workspace";
 
@@ -105,6 +106,7 @@ new BranchMenu({
   error: (error) => showError(error),
 });
 const settingsDialog = new SettingsDialog(getVersion);
+const updates = new Updates(showError);
 const assistant = new CommitAssistant(
   workspace,
   operations,
@@ -474,6 +476,7 @@ async function applyLocale() {
     setLocale(locale);
     localizeChrome();
     settingsDialog.localize();
+    updates.render();
     view.imageView.localize();
     view.fileInfo.localize();
     view.markdownView.localize();
@@ -499,6 +502,7 @@ onPreferencesChange((next, previous) => {
   )
     view.history();
   if (next.autoFetch && !previous.autoFetch) void autoFetch.maybe();
+  if (next.autoUpdate && !previous.autoUpdate) updates.maybe();
   if (
     next.sidebarHidden !== previous.sidebarHidden ||
     next.sidebarWidth !== previous.sidebarWidth
@@ -515,21 +519,28 @@ async function start() {
   // Events for this window only: each window has its own project.
   const current = getCurrentWebviewWindow();
   await current.listen("open-settings", () => run(() => assistant.configure()));
+  await current.listen("check-updates", () => {
+    settingsDialog.show("about");
+    updates.check();
+  });
   await current.listen<string>("workspace-changed", (e) => {
     if (e.payload === workspace.root) queueRefresh();
   });
   await getCurrentWindow().onCloseRequested(async (event) => {
     // Quitting midway could leave a commit without its index update, or a pull half done.
+    // A window that stays open also stops a restart into an update.
     const blocker = operations.closeBlocker;
     if (blocker) {
       event.preventDefault();
       showError(blocker);
+      void api.cancelRestart();
       return;
     }
     if (doc.saving || doc.dirty) {
       event.preventDefault();
       if (!doc.saving && (await doc.canLeave()))
         await getCurrentWindow().destroy();
+      else void api.cancelRestart();
     }
   });
   window.addEventListener("focus", () => {
@@ -537,6 +548,8 @@ async function start() {
     queueRefresh();
     void autoFetch.maybe();
   });
+  // Updates are a convenience: when they cannot start, the app works on without them.
+  updates.start().catch(() => {});
   renderWelcomeRecent(projectActions);
   // The main window reopens the last project; other windows open theirs, or start empty.
   if (role.open) await activate(role.open);

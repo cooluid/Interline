@@ -21,6 +21,8 @@ export interface Preferences {
   sidebarHidden: boolean;
   /** Fetch the branch's remote in the background. */
   autoFetch: boolean;
+  /** Check for new versions of the app, and download them, in the background. */
+  autoUpdate: boolean;
 }
 
 export const SIDEBAR_MIN = 200;
@@ -45,6 +47,7 @@ const defaults: Preferences = {
   sidebarWidth: null,
   sidebarHidden: false,
   autoFetch: true,
+  autoUpdate: true,
 };
 
 function load(): Preferences {
@@ -81,6 +84,7 @@ function load(): Preferences {
         : null,
     sidebarHidden: saved.sidebarHidden === true,
     autoFetch: saved.autoFetch !== false,
+    autoUpdate: saved.autoUpdate !== false,
   };
 }
 

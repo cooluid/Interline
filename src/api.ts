@@ -14,6 +14,22 @@ export interface Project {
   /** Set when the folder looks like a repository but opened as a plain folder. */
   warning: string | null;
 }
+/** Where the app's own update stands; the same in every window. */
+export type UpdateStatus =
+  | { state: "idle" }
+  /** A development build, which does not update. */
+  | { state: "unsupported" }
+  | { state: "checking" }
+  | { state: "upToDate"; checkedAt: number }
+  | {
+      state: "downloading";
+      version: string;
+      received: number;
+      total: number | null;
+    }
+  /** Installed: it runs after a restart. */
+  | { state: "ready"; version: string }
+  | { state: "failed"; message: string };
 export interface Snapshot {
   branch: string | null;
   /** The tracked remote branch, such as `origin/main`. */
@@ -272,4 +288,15 @@ export const api = {
   systemLocale: () => invoke<string>("system_locale"),
   /** Sets the language of backend messages and of the menu bar. */
   setLocale: (locale: string) => invoke<void>("set_locale", { locale }),
+  updateStatus: () => invoke<UpdateStatus>("update_status"),
+  /**
+   * Starts a check, and a download if there is a newer version; progress arrives as
+   * `update-status`. Background checks (`manual` false) are spaced out by the backend.
+   */
+  checkForUpdates: (manual: boolean) =>
+    invoke<void>("check_for_updates", { manual }),
+  /** Closes the windows as quitting does, then starts the downloaded version. */
+  restartToUpdate: () => invoke<void>("restart_to_update"),
+  /** A window stayed open, so the app is not restarting after all. */
+  cancelRestart: () => invoke<void>("cancel_restart"),
 };

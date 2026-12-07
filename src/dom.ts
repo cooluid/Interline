@@ -38,6 +38,7 @@ import {
   Undo2,
   Settings2,
   Sparkles,
+  CircleArrowUp,
   type IconNode,
 } from "lucide";
 
@@ -80,6 +81,7 @@ const icons = {
   discard: Undo2,
   settings: Settings2,
   generate: Sparkles,
+  update: CircleArrowUp,
 } satisfies Record<string, IconNode>;
 export type IconName = keyof typeof icons;
 

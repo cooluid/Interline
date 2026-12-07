@@ -287,6 +287,9 @@ export const en: Record<keyof typeof zh, Message> = {
   "settings.autoFetch.hint":
     "When a project opens, when you come back to the window, and every 5 minutes, fetch the current branch's remote in the background, so commits to pull show up. Your files and branches are not changed.",
   "settings.language.hint": "Also sets the language of menus and Git messages.",
+  "settings.autoUpdate": "Update automatically",
+  "settings.autoUpdate.hint":
+    "Now and then, check for a new version of Interline and download it in the background; it takes effect when you restart. Turned off, you can still check in About.",
   "settings.theme": "Theme",
   "settings.theme.system": "System",
   "settings.theme.light": "Light",
@@ -305,6 +308,18 @@ export const en: Record<keyof typeof zh, Message> = {
   "settings.about.summary":
     "A desktop app for reviewing local changes, editing text, and committing and pushing.",
   "settings.about.credits": "Built with Tauri and CodeMirror · MIT License",
+  "update.check": "Check for Updates",
+  "update.unsupported": "Development builds don't check for updates.",
+  "update.checking": "Checking for updates…",
+  "update.upToDate": "Interline is up to date.",
+  "update.downloading": "Downloading version {version}…",
+  "update.downloadingPercent": "Downloading version {version}…  {percent}%",
+  "update.ready":
+    "Version {version} is ready and takes effect when you restart.",
+  "update.restart": "Restart",
+  "update.retry": "Try Again",
+  "update.restartShort": "Restart to Update",
+  "update.restartTo": "Restart and update to version {version}",
   "settings.model.heading": "Commit Message Model",
   "model.provider": "Provider",
   "model.custom": "Custom compatible API",

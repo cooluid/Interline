@@ -469,6 +469,10 @@
                 </optgroup>
               </select>
             </span>
+            <button id="update-ready" type="button" class="update-ready" hidden>
+              <i data-icon="update"></i
+              ><span data-i18n="update.restartShort">重启以更新</span>
+            </button>
           </footer>
         </main>
       </div>
@@ -587,6 +591,13 @@
             <p class="setting-hint" data-i18n="settings.autoFetch.hint">
               打开项目、切回窗口时，以及每隔 5
               分钟，在后台获取当前分支的远程更新。
+            </p>
+            <label class="setting-row">
+              <span data-i18n="settings.autoUpdate">自动更新</span>
+              <input id="pref-auto-update" type="checkbox" class="switch" />
+            </label>
+            <p class="setting-hint" data-i18n="settings.autoUpdate.hint">
+              不时检查新版本，在后台下载好，重新启动后生效。
             </p>
           </section>
           <section
@@ -770,6 +781,15 @@
               </div>
               <h3>Interline<span>行间</span></h3>
               <p id="about-version"></p>
+              <p class="about-update" aria-live="polite">
+                <span id="update-text"></span
+                ><button
+                  id="update-action"
+                  type="button"
+                  class="text-button"
+                  hidden
+                ></button>
+              </p>
               <p data-i18n="settings.about.summary">
                 浏览本地改动、编辑文本并提交推送的桌面应用。
               </p>

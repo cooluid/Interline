@@ -1,5 +1,5 @@
-//! The macOS menu bar, in the interface language. It mirrors Tauri's default menu, plus a
-//! Settings item, and is built again whenever the language changes.
+//! The macOS menu bar, in the interface language. It mirrors Tauri's default menu, plus
+//! Check for Updates and Settings items, and is built again whenever the language changes.
 
 use tauri::menu::{
     AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID,
@@ -25,6 +25,13 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[
             &PredefinedMenuItem::about(app, Some(&about), Some(metadata))?,
+            &MenuItem::with_id(
+                app,
+                crate::CHECK_UPDATES_MENU,
+                tr!("检查更新…", "Check for Updates…"),
+                true,
+                None::<&str>,
+            )?,
             &separator()?,
             &MenuItem::with_id(
                 app,

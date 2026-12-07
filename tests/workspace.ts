@@ -9,6 +9,7 @@ import type {
   ImageCopy,
   ModelSettings,
   Snapshot,
+  UpdateStatus,
 } from "../src/api";
 import { BLUE, RED } from "./pictures";
 
@@ -231,6 +232,12 @@ const binaries = new Map<
 >();
 /** Files whose committed copy Git LFS keeps elsewhere, not on this machine. */
 const lfsElsewhere = new Set<string>();
+/** The app's own update, as the backend reports it. */
+let updateStatus: UpdateStatus = { state: "idle" };
+/** Each update check asked for: true when the user asked. */
+const updateChecks: boolean[] = [];
+/** Restarts into an update asked for, and how many were called off since. */
+const restarts = { asked: 0, cancelled: 0 };
 /** How often the open file was read in full, and how often found unchanged. */
 const documentReads = { full: 0, unchanged: 0 };
 /** How often pictures were read in full, and how often found unchanged. */
@@ -305,6 +312,13 @@ const fixture = {
   /** Gives the remote `count` commits that the next fetch brings in. */
   setRemoteCommits: (count: number) => void (remoteCommits = count),
   backgroundFetches: () => backgroundFetches,
+  /** Moves the app's update along, as the backend reports to every window. */
+  setUpdate: (status: UpdateStatus) => {
+    updateStatus = status;
+    return emit("update-status", status);
+  },
+  updateChecks: () => [...updateChecks],
+  restarts: () => ({ ...restarts }),
   /** Stores a file that is not text, by its sizes (null: no such copy). */
   setBinary: (
     path: string,
@@ -423,7 +437,7 @@ mockIPC(
     const input = args as Record<string, unknown>;
     const path = input.path as string;
     if (
-      !/^(read_|list_|open_project|window_start|fetch_in_background|plugin:event|plugin:app|system_locale|set_locale)/.test(
+      !/^(read_|list_|open_project|window_start|fetch_in_background|plugin:event|plugin:app|system_locale|set_locale|update_status|check_for_updates|restart_to_update|cancel_restart)/.test(
         command,
       )
     )
@@ -689,6 +703,17 @@ mockIPC(
         return "0.1.6";
       case "system_locale":
         return systemLocale;
+      case "update_status":
+        return updateStatus;
+      case "check_for_updates":
+        updateChecks.push(input.manual as boolean);
+        return null;
+      case "restart_to_update":
+        restarts.asked++;
+        return emit("tauri://close-requested");
+      case "cancel_restart":
+        restarts.cancelled++;
+        return null;
       case "set_locale":
         locales.push(input.locale as string);
         return null;

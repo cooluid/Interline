@@ -10,6 +10,7 @@ mod model;
 mod repository;
 mod search_path;
 mod text;
+mod update;
 mod watch;
 mod workspace;
 
@@ -28,6 +29,8 @@ use tauri::{
 const SETTINGS_MENU: &str = "settings";
 /// The id of the menu item that opens another window.
 const NEW_WINDOW_MENU: &str = "new-window";
+/// The id of the menu item that checks for a new version.
+const CHECK_UPDATES_MENU: &str = "check-updates";
 /// The window the app starts with; other windows are labelled `window-<n>`.
 const MAIN_WINDOW: &str = "main";
 
@@ -648,6 +651,16 @@ fn cancel_operation(window: tauri::Window, state: State<'_, Session>) -> Result<
     Ok(())
 }
 
+/// Sends a menu command to the window in front, or to some window when none is.
+fn emit_to_front(app: &AppHandle, event: &str) {
+    let window = focused_window(app)
+        .map(|window| window.label().to_owned())
+        .or_else(|| app.webview_windows().into_keys().next());
+    if let Some(label) = window {
+        let _ = app.emit_to(EventTarget::webview_window(label.as_str()), event, ());
+    }
+}
+
 /// The user's preferred language as the system reports it, such as "zh-Hans-CN". The web view
 /// cannot tell: it reports the languages the app bundle declares.
 #[tauri::command]
@@ -675,7 +688,9 @@ fn main() {
     search_path::prepare();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Session::default())
+        .manage(update::Updates::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_menu(menu::build(app.handle())?)?;
@@ -684,16 +699,9 @@ fn main() {
             Ok(())
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
-            SETTINGS_MENU => {
-                // Settings are shared, but the window in front is the one that shows them.
-                let window = focused_window(app)
-                    .map(|window| window.label().to_owned())
-                    .or_else(|| app.webview_windows().into_keys().next());
-                if let Some(label) = window {
-                    let target = EventTarget::webview_window(label.as_str());
-                    let _ = app.emit_to(target, "open-settings", ());
-                }
-            }
+            // Settings are shared, but the window in front is the one that shows them.
+            SETTINGS_MENU => emit_to_front(app, "open-settings"),
+            CHECK_UPDATES_MENU => emit_to_front(app, "check-updates"),
             NEW_WINDOW_MENU => {
                 let _ = open_window(app, &app.state::<Session>(), None);
             }
@@ -734,12 +742,16 @@ fn main() {
             model::get_model_settings,
             model::save_model_settings,
             model::clear_model_settings,
-            model::generate_commit_message
+            model::generate_commit_message,
+            update::update_status,
+            update::check_for_updates,
+            update::restart_to_update,
+            update::cancel_restart
         ])
         .build(tauri::generate_context!())
         .expect("无法启动 Interline")
-        .run(|app, event| {
-            if let RunEvent::ExitRequested { api, .. } = event {
+        .run(|app, event| match event {
+            RunEvent::ExitRequested { api, .. } => {
                 let windows = app.webview_windows();
                 if !windows.is_empty() {
                     // Route Quit through the same unsaved-document prompt as closing each
@@ -750,6 +762,9 @@ fn main() {
                     }
                 }
             }
+            // The windows closed to restart into an update that is already installed.
+            RunEvent::Exit if app.state::<update::Updates>().restarting() => app.restart(),
+            _ => {}
         });
 }
 

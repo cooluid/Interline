@@ -32,5 +32,14 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFCMDAyQzk3NkM3MThCMTQKUldRVWkzRnNseXdBcXlyT2tpQ2o2a0lRQlZnblBFcVRpRjJlZ3daNWZhNWlLZ21NNWJ0dXplSkgK",
+      "endpoints": [
+        "https://github.com/cooluid/Interline/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
+    }
   }
 }

@@ -1324,6 +1324,35 @@ fieldset.setting-row legend {
   padding-top: 10px;
   color: var(--muted);
 }
+.about .about-update {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  margin-bottom: 10px;
+  color: var(--muted);
+}
+.about-update:has(#update-text:empty):has(#update-action[hidden]) {
+  visibility: hidden;
+}
+/* A new version is installed: restarting starts it. */
+.update-ready {
+  gap: 4px;
+  margin-right: -8px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  color: var(--accent);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.update-ready svg {
+  width: 13px;
+  height: 13px;
+}
+.update-ready:hover {
+  background: var(--accent-bg);
+}
 #model-form label {
   display: grid;
   gap: 4px;

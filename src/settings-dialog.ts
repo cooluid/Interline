@@ -62,6 +62,10 @@ export class SettingsDialog {
       updatePreferences({
         autoFetch: (event.target as HTMLInputElement).checked,
       });
+    el<HTMLInputElement>("pref-auto-update").onchange = (event) =>
+      updatePreferences({
+        autoUpdate: (event.target as HTMLInputElement).checked,
+      });
     el<HTMLInputElement>("pref-wrap").onchange = (event) =>
       updatePreferences({ wrap: (event.target as HTMLInputElement).checked });
     // ⌥Z, say, can change a setting while the window is open.
@@ -144,5 +148,6 @@ export class SettingsDialog {
     select("pref-tab-size").value = String(settings.tabSize);
     el<HTMLInputElement>("pref-wrap").checked = settings.wrap;
     el<HTMLInputElement>("pref-auto-fetch").checked = settings.autoFetch;
+    el<HTMLInputElement>("pref-auto-update").checked = settings.autoUpdate;
   }
 }
