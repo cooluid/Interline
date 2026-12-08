@@ -742,6 +742,18 @@ async fn save_document(
     blocking(move || workspace::save(&dir, &path, &before, &after, &stored, save_as.as_ref())).await
 }
 
+/// Makes an empty file in the project, and the folders it goes in.
+#[tauri::command]
+async fn create_file(
+    root: String,
+    path: String,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<(), String> {
+    let (dir, _) = state.current(window.label(), &root)?;
+    blocking(move || workspace::create(&dir, &path)).await
+}
+
 /// Returns a warning when the commit was made but something after it failed.
 #[tauri::command]
 async fn commit_changes(
@@ -910,6 +922,7 @@ fn main() {
             read_commit_document,
             read_commit_images,
             save_document,
+            create_file,
             commit_changes,
             push_branch,
             pull_branch,

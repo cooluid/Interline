@@ -316,6 +316,9 @@ export const api = {
       stored,
       saveAs,
     }),
+  /** Makes an empty file, and the folders it goes in; never replaces one. */
+  createFile: (root: string, path: string) =>
+    invoke<void>("create_file", { root, path }),
   /** Resolves to a warning when the commit was made but something after it failed. */
   commitChanges: (root: string, paths: string[], message: string) =>
     invoke<string | null>("commit_changes", { root, paths, message }),

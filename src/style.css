@@ -639,6 +639,59 @@ aside {
   font-size: 11px;
   color: var(--muted);
 }
+/* A new file's name being typed, in a row where the file will show. */
+.tree-naming {
+  --depth: 0;
+  /* The width of a checkbox and its margins, where the rows have them. */
+  --inset: 0px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 29px;
+  padding: 0 8px 0 calc(6px + var(--inset) + var(--depth) * 13px);
+  font-size: 12.5px;
+  z-index: 1;
+}
+.tree-naming.beside-checks {
+  --inset: 19px;
+}
+.tree-naming > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted);
+}
+.tree-naming input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 23px;
+  padding: 0 6px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  border-radius: 4px;
+  outline: none;
+}
+.tree-naming input[aria-invalid="true"] {
+  border-color: var(--red);
+}
+.tree-naming .row-folder {
+  flex: 0 1 auto;
+}
+.tree-naming-message {
+  position: absolute;
+  top: calc(100% - 3px);
+  left: calc(44px + var(--inset) + var(--depth) * 13px);
+  right: 8px;
+  padding: 5px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--red);
+  background: var(--red-bg);
+  border: 1px solid var(--red);
+  border-radius: 4px;
+}
 .tree-badge {
   font:
     10px "IBM Plex Mono",

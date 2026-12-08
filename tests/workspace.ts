@@ -621,6 +621,22 @@ mockIPC(
           });
         return null;
       }
+      case "create_file":
+        return operation(command, () => {
+          const taken =
+            disk.has(path) ||
+            [...disk.keys()].some((file) => file.startsWith(path + "/"));
+          if (taken) throw `已经有名为“${path}”的文件或文件夹`;
+          const above = path
+            .split("/")
+            .slice(0, -1)
+            .map((_, i, parts) => parts.slice(0, i + 1).join("/"))
+            .find((folder) => disk.has(folder));
+          if (above) throw `“${above}”是文件，不是文件夹`;
+          disk.set(path, "");
+          removed.delete(path);
+          if (!gitMissing) changes[path] = { status: "A", oldPath: null };
+        });
       case "commit_changes":
         return operation(command, () => {
           for (const committed of input.paths as string[])

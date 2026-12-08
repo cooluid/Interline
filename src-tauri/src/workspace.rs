@@ -1144,6 +1144,45 @@ pub fn save(
     Ok(())
 }
 
+/// Makes an empty file, and any folders that lead to it. Never replaces what is there.
+pub fn create(root: &Path, path: &str) -> Result<(), String> {
+    let target = local_path(root, path)?;
+    let failed = io_error(tr!("无法新建文件", "Couldn't create the file"));
+    let parent = target.parent().ok_or_else(invalid_path)?;
+    if let Err(e) = fs::create_dir_all(parent) {
+        // A file where a folder should be gets named, rather than "part of the path isn't a folder".
+        let file = parent
+            .ancestors()
+            .take_while(|p| *p != root)
+            .find(|p| p.is_file())
+            .and_then(|p| p.strip_prefix(root).ok());
+        return Err(match file {
+            Some(file) => {
+                let name = file
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/");
+                tr!(
+                    format!("“{name}”是文件，不是文件夹"),
+                    format!("“{name}” is a file, not a folder")
+                )
+            }
+            None => failed(e),
+        });
+    }
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+    {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(tr!(
+            format!("已经有名为“{path}”的文件或文件夹"),
+            format!("A file or folder named “{path}” already exists")
+        )),
+        Err(e) => Err(failed(e)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1358,6 +1397,41 @@ mod tests {
         let root = real_path(dir.path());
         std::os::unix::fs::symlink(outside.path(), root.join("link")).unwrap();
         assert!(local_path(&root, "link/secret.txt").is_err());
+    }
+
+    #[test]
+    fn creates_empty_files_and_the_folders_they_go_in() {
+        let (_dir, root) = temp_root();
+        create(&root, "notes.md").unwrap();
+        create(&root, "src/deep/new.ts").unwrap();
+        assert_eq!(fs::read(root.join("notes.md")).unwrap(), b"");
+        assert_eq!(fs::read(root.join("src/deep/new.ts")).unwrap(), b"");
+
+        // What is there stays as it was.
+        fs::write(root.join("kept.txt"), "kept").unwrap();
+        let error = create(&root, "kept.txt").unwrap_err();
+        assert!(error.contains("kept.txt"), "{error}");
+        assert_eq!(fs::read_to_string(root.join("kept.txt")).unwrap(), "kept");
+        assert!(create(&root, "src").is_err());
+
+        let error = create(&root, "kept.txt/inner.txt").unwrap_err();
+        assert!(error.contains("“kept.txt”"), "{error}");
+        let error = create(&root, "src/deep/new.ts/x/y.ts").unwrap_err();
+        assert!(error.contains("“src/deep/new.ts”"), "{error}");
+
+        for path in ["", "../x", "./a", ".git/x", "/tmp/x"] {
+            assert!(create(&root, path).is_err(), "{path} should be refused");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn creates_nothing_through_symbolic_links() {
+        let (_dir, root) = temp_root();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("link")).unwrap();
+        assert!(create(&root, "link/new.txt").is_err());
+        assert!(!outside.path().join("new.txt").exists());
     }
 
     fn temp_root() -> (tempfile::TempDir, PathBuf) {

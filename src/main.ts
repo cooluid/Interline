@@ -33,6 +33,7 @@ import { imageType } from "./image-view";
 import { AutoFetch } from "./auto-fetch";
 import { setUpAppMenus } from "./app-menus";
 import { setUpContextMenus } from "./context-menu";
+import { inFolder, nameChecker, typedName } from "./new-file";
 import { History } from "./history";
 import { BranchMenu } from "./branch-menu";
 import { forgetProject, onRecentChange, rememberProject } from "./recent";
@@ -201,6 +202,34 @@ async function openFromQuickOpen(path: string) {
   doc.editor?.focus();
 }
 
+/**
+ * Asks in the file tree for the name of a new file in `folder`, then makes it and opens it.
+ * `from` is the row asked from.
+ */
+function newFile(folder: string, from: string) {
+  const root = workspace.root;
+  if (!root || workspace.scope === "history") return;
+  if (folder) workspace.expand(folder);
+  view.tree();
+  const check = nameChecker(workspace.knownFiles());
+  let made: string | undefined;
+  view.fileTree.startNaming({
+    folder,
+    from,
+    check: (name) => check(folder, typedName(name)),
+    make: async (name) => {
+      const path = inFolder(folder, typedName(name));
+      await api.createFile(root, path);
+      made = path;
+      // Made all the same: the tree catches up at the next refresh.
+      await refresh().catch(showError);
+    },
+    closed: () => {
+      if (made && workspace.root === root) run(() => openFromQuickOpen(made!));
+    },
+  });
+}
+
 setUpSidebar();
 
 function showError(value: unknown) {
@@ -287,6 +316,7 @@ async function queuedRefresh() {
 /** Switches the sidebar at once; the list it shows is brought up to date after. */
 async function setScope(next: Scope) {
   if (!workspace.setScope(next, doc.path)) return;
+  view.fileTree.stopNaming(false);
   view.tree();
   if (next === "files" && (await workspace.loadFiles())) view.tree();
   if (next === "history") await history.refresh();
@@ -314,6 +344,7 @@ async function activate(folder: string, file: string | null = null) {
   message.value = messageDrafts.get(next.root) ?? "";
   assistant.reset();
   quickOpen.reset();
+  view.fileTree.stopNaming(false);
   doc.close();
   el("error").hidden = true;
   view.tree();
@@ -396,6 +427,8 @@ setUpAppMenus({
   discardable: (path) => operations.discardableAt(path),
   busy: () => operations.busy,
   discard: (path) => operations.discard(path),
+  listsFiles: () => !!workspace.root && workspace.scope !== "history",
+  newFile,
   externalEditor: () => editors.current,
   openInEditor: (path) => openExternally(path),
   reveal: async (path) => {

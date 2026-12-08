@@ -56,6 +56,38 @@ export interface TreeOptions {
   toggle(path: string): void;
 }
 
+/**
+ * A name being typed for a new file, in a row of its own: under the folder it goes in, or
+ * in the flat list, which has no folders, under the row it was asked for from.
+ */
+export interface NameEntry {
+  /** The folder the file goes in: "" for the top of the project. */
+  folder: string;
+  /** The row it was asked for from, if any: the flat list shows it there, and Escape goes back. */
+  from: string;
+  /** Why the name can't be used, if it can't. */
+  check(name: string): string | undefined;
+  /** Makes the file; a failure's message shows under the name, left to be put right. */
+  make(name: string): Promise<void>;
+  /** The row is gone, after the file was made or the naming given up. */
+  closed(made: boolean): void;
+}
+
+/** The name row as shown, while one is. */
+interface Naming {
+  entry: NameEntry;
+  node: Node;
+  element: HTMLElement;
+  input: HTMLInputElement;
+  message: HTMLElement;
+  /** The folder, for when the row is not under it. */
+  hint: HTMLElement;
+  making: boolean;
+}
+
+/** The key of the name row, which no file can have. */
+const NAMING = "\0naming";
+
 /** The height of `.tree-row` in style.css: rows are placed by it. */
 const ROW_HEIGHT = 29;
 /** Rows kept above and below the visible ones, so scrolling rarely shows a gap. */
@@ -227,6 +259,7 @@ export class FileTree {
   /** The rows in the page, by path. All of them are replaced when the options change. */
   private readonly rows = new Map<string, HTMLElement>();
   private frame = 0;
+  private naming?: Naming;
 
   constructor(
     private readonly container: HTMLElement,
@@ -244,10 +277,121 @@ export class FileTree {
       this.entries.map((entry, index) => [entry.node.path, index]),
     );
     this.container.style.height = this.entries.length * ROW_HEIGHT + "px";
+    // The name row stays in the page, so a name being typed, in an input method too, goes on.
+    const kept = this.naming?.element;
+    for (const element of this.rows.values())
+      if (element !== kept) element.remove();
     this.rows.clear();
-    this.container.replaceChildren();
+    if (kept?.isConnected) this.rows.set(NAMING, kept);
     this.paint(focused);
     if (focused) this.focus(focused, true);
+  }
+
+  /** Shows a row to type a new file's name in, in place of any such row already shown. */
+  startNaming(entry: NameEntry) {
+    this.stopNaming(false);
+    const element = document.createElement("div");
+    element.className = "tree-naming";
+    element.dataset.path = NAMING;
+    element.setAttribute("role", "none");
+    const spacer = document.createElement("i");
+    spacer.className = "indent-spacer";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.spellcheck = false;
+    input.autocapitalize = "off";
+    input.setAttribute("autocorrect", "off");
+    input.setAttribute("aria-label", t("tree.newFile"));
+    const hint = document.createElement("span");
+    hint.className = "row-folder";
+    const message = document.createElement("div");
+    message.className = "tree-naming-message";
+    message.id = "tree-naming-message";
+    message.setAttribute("role", "alert");
+    message.hidden = true;
+    input.setAttribute("aria-describedby", message.id);
+    element.append(spacer, icon(fileIcon("")), input, hint, message);
+    const naming: Naming = {
+      entry,
+      node: { name: "", path: NAMING, files: [] },
+      element,
+      input,
+      message,
+      hint,
+      making: false,
+    };
+    this.naming = naming;
+
+    const show = (problem: string | undefined) => {
+      message.textContent = problem ?? "";
+      message.hidden = !problem;
+      input.setAttribute("aria-invalid", String(!!problem));
+    };
+    input.oninput = () => {
+      const name = input.value.trim();
+      element.querySelector("svg")!.replaceWith(icon(fileIcon(name)));
+      show(name ? entry.check(name) : undefined);
+    };
+    input.onkeydown = (event) => {
+      // Enter and Escape belong to an input method while it composes.
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.stopNaming(false);
+        if (this.index.has(entry.from)) this.focus(entry.from);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        void submit();
+      }
+    };
+    const submit = async () => {
+      if (naming.making) return;
+      const name = input.value.trim();
+      if (!name) return this.stopNaming(false);
+      const problem = entry.check(name);
+      if (problem) return show(problem);
+      naming.making = true;
+      // Read-only rather than disabled, so that it keeps focus.
+      input.readOnly = true;
+      try {
+        await entry.make(name);
+      } catch (error) {
+        if (this.naming !== naming) return;
+        naming.making = false;
+        input.readOnly = false;
+        show(error instanceof Error ? error.message : String(error));
+        input.focus();
+        return;
+      }
+      if (this.naming === naming) this.stopNaming(true);
+    };
+    // Clicking elsewhere gives the name up. Drawing the tree again takes focus away only
+    // for a moment, and the window losing focus leaves it where it is.
+    input.onblur = () =>
+      setTimeout(() => {
+        if (
+          this.naming === naming &&
+          !naming.making &&
+          document.activeElement !== input
+        )
+          this.stopNaming(false);
+      });
+
+    if (this.options) this.render(this.options);
+    this.focus(NAMING);
+  }
+
+  /** Takes the name row away, if one is shown. */
+  stopNaming(made: boolean) {
+    const naming = this.naming;
+    if (!naming) return;
+    this.naming = undefined;
+    naming.element.remove();
+    this.rows.delete(NAMING);
+    if (this.options) this.render(this.options);
+    naming.entry.closed(made);
   }
 
   /** Moves keyboard focus to a row, scrolling it into view unless `preventScroll`. */
@@ -283,12 +427,15 @@ export class FileTree {
     );
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       const step = event.key === "ArrowDown" ? 1 : -1;
-      const next =
-        this.entries[
-          Math.max(0, Math.min(this.entries.length - 1, index + step))
-        ].node;
-      this.focus(next.path);
-      if (!next.children) preview(next.path);
+      const at = (i: number) =>
+        this.entries[Math.max(0, Math.min(this.entries.length - 1, i))].node;
+      let next = at(index + step);
+      // The name row is no file: the keys pass over it.
+      if (next === this.naming?.node) next = at(index + 2 * step);
+      if (next !== this.naming?.node) {
+        this.focus(next.path);
+        if (!next.children) preview(next.path);
+      }
     } else if (
       (event.key === "ArrowRight" && expanded === "false") ||
       (event.key === "ArrowLeft" && expanded === "true")
@@ -303,6 +450,7 @@ export class FileTree {
   }
 
   private button(path: string) {
+    if (path === NAMING) return this.naming?.input;
     const element = this.rows.get(path);
     return element?.classList.contains("tree-row")
       ? element
@@ -312,7 +460,7 @@ export class FileTree {
   private focusedPath() {
     const active = document.activeElement;
     return active instanceof HTMLElement && this.container.contains(active)
-      ? active.closest<HTMLElement>(".tree-row")?.dataset.path
+      ? active.closest<HTMLElement>(".tree-row, .tree-naming")?.dataset.path
       : undefined;
   }
 
@@ -338,13 +486,16 @@ export class FileTree {
           path,
           files: [path],
         })));
-      return nodes.map((node, index) => ({
-        node,
-        depth: 0,
-        open: false,
-        position: index + 1,
-        siblings: nodes.length,
-      }));
+      return this.withNaming(
+        nodes.map((node, index) => ({
+          node,
+          depth: 0,
+          open: false,
+          position: index + 1,
+          siblings: nodes.length,
+        })),
+        options,
+      );
     }
     const entries: Entry[] = [];
     const walk = (parent: Node, depth: number) => {
@@ -364,6 +515,45 @@ export class FileTree {
       });
     };
     walk((model.root ??= build(options.paths, collectFiles)), 0);
+    return this.withNaming(entries, options);
+  }
+
+  /**
+   * Puts the name row in: first in its folder, or in the flat list under the row it was
+   * asked for from. A row away from its folder names the folder, as the flat list does.
+   */
+  private withNaming(entries: Entry[], options: TreeOptions) {
+    const naming = this.naming;
+    if (!naming) return entries;
+    const flat = !!options.flat;
+    const { folder, from } = naming.entry;
+    let index = 0;
+    let depth = 0;
+    let under = !folder;
+    if (flat) {
+      index = entries.findIndex((entry) => entry.node.path === from) + 1;
+    } else if (folder) {
+      const parent = entries.findIndex(
+        (entry) => entry.node.path === folder && entry.node.children,
+      );
+      if (parent >= 0) {
+        index = parent + 1;
+        depth = entries[parent].depth + 1;
+        under = true;
+      }
+    }
+    naming.hint.textContent = under ? "" : folder;
+    naming.hint.hidden = under;
+    naming.element.style.setProperty("--depth", String(depth));
+    // In line with the rows beside checkboxes.
+    naming.element.classList.toggle("beside-checks", !!options.selection);
+    entries.splice(index, 0, {
+      node: naming.node,
+      depth,
+      open: false,
+      position: 0,
+      siblings: 0,
+    });
     return entries;
   }
 
@@ -415,9 +605,15 @@ export class FileTree {
       const entry = this.entries[i];
       let element = this.rows.get(entry.node.path);
       if (!element) {
-        element = row(entry, options);
+        element =
+          entry.node === this.naming?.node
+            ? this.naming.element
+            : row(entry, options);
         element.style.top = i * ROW_HEIGHT + "px";
         this.rows.set(entry.node.path, element);
+      } else if (element === this.naming?.element) {
+        // Kept when the tree is drawn again, so it may have moved.
+        element.style.top = i * ROW_HEIGHT + "px";
       }
       if (element === cursor) cursor = cursor.nextElementSibling;
       else this.container.insertBefore(element, cursor);

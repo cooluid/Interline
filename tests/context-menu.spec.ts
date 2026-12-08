@@ -43,6 +43,8 @@ test("右键改动里的文件：外部编辑器、访达、拷贝路径和放�
   await expect(page.locator("#filename")).toHaveText("short.txt");
   const row = page.locator('#tree [data-path="large.txt"]');
   expect(await menuOf(page, row)).toEqual([
+    "新建文件…",
+    "-",
     EXTERNAL,
     reveal,
     "-",
@@ -99,7 +101,7 @@ test("右键打开的文件显示快捷键；删除的文件不能在访达中�
     page,
     page.locator('#tree [data-path="short.txt"]'),
   );
-  expect(menu[0]).toBe(EXTERNAL + SHORTCUT);
+  expect(menu.slice(0, 3)).toEqual(["新建文件…", "-", EXTERNAL + SHORTCUT]);
   expect(menu[menu.length - 1]).toBe("删除新文件…");
 
   await page.evaluate(async () => {
@@ -108,10 +110,19 @@ test("右键打开的文件显示快捷键；删除的文件不能在访达中�
   });
   expect(
     await menuOf(page, page.locator('#tree [data-path="gone.txt"]')),
-  ).toEqual([`${copy}路径`, `${copy}相对路径`, "-", "恢复文件…"]);
+  ).toEqual([
+    "新建文件…",
+    "-",
+    `${copy}路径`,
+    `${copy}相对路径`,
+    "-",
+    "恢复文件…",
+  ]);
 
-  // The file's name in the title bar stands for the open file.
-  expect(await menuOf(page, page.locator("#file-location"))).toEqual(menu);
+  // The file's name in the title bar stands for the open file, as an editor tab does.
+  expect(await menuOf(page, page.locator("#file-location"))).toEqual(
+    menu.slice(2),
+  );
 });
 
 test("Git 操作进行时不能从右键菜单放弃改动；文件夹只拷贝路径和显示", async ({
@@ -137,6 +148,8 @@ test("Git 操作进行时不能从右键菜单放弃改动；文件夹只拷贝�
   await page.getByRole("button", { name: "全部文件", exact: true }).click();
   const folder = page.locator('#tree [data-path="docs"]');
   expect(await menuOf(page, folder)).toEqual([
+    "新建文件…",
+    "-",
     reveal,
     "-",
     `${copy}路径`,

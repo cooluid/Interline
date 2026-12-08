@@ -10,6 +10,7 @@ import {
 } from "./context-menu";
 import { revealKey } from "./file-info";
 import { t } from "./i18n";
+import { folderOf } from "./new-file";
 import { discardLabel } from "./operations";
 
 /** What the right-click menus act on and with. */
@@ -21,6 +22,10 @@ export interface AppMenuHost {
   discardable(path: string): Change | undefined;
   /** Whether an operation or a save is under way: discarding waits for it. */
   busy(): boolean;
+  /** Whether the file tree lists files, which new ones can join. */
+  listsFiles(): boolean;
+  /** Asks in the file tree for the name of a new file in `folder`; `from` is the row clicked. */
+  newFile(folder: string, from: string): void;
   discard(path: string): Promise<unknown>;
   externalEditor(): EditorChoice | undefined;
   /** Opens a file in the external editor; the open file after saving, at its cursor. */
@@ -98,12 +103,26 @@ export function setUpAppMenus(host: AppMenuHost) {
     ];
   };
 
+  const newFile = (folder: string, from: string): Command => ({
+    label: t("context.newFile"),
+    run: () => host.newFile(folder, from),
+  });
+
   contextMenu(
     "#tree .tree-row",
-    (row) =>
-      fileEntries(row.dataset.path!, row.classList.contains("directory")),
+    (row) => {
+      const path = row.dataset.path!;
+      const folder = row.classList.contains("directory");
+      return [
+        newFile(folder ? path : folderOf(path), path),
+        "separator",
+        ...fileEntries(path, folder),
+      ];
+    },
     { mark: true },
   );
+  // Below the rows: a new file at the top of the project.
+  contextMenu("#tree-area", () => (host.listsFiles() ? [newFile("", "")] : []));
 
   // The open file's name in the title bar stands for it, as an editor tab does.
   contextMenu("#file-location", () => {

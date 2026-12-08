@@ -204,14 +204,30 @@ export class Workspace {
 
   /** Opens the directories that lead to `path` in the current scope. */
   reveal(path: string) {
-    const parts = path.split("/");
+    const slash = path.lastIndexOf("/");
+    if (slash > 0) this.expand(path.slice(0, slash));
+  }
+
+  /** Opens a directory, and those that lead to it, in the current scope. */
+  expand(directory: string) {
+    const parts = directory.split("/");
     const toggled = this.toggled[this.scope];
-    for (let i = 1; i < parts.length; i++) {
-      const directory = parts.slice(0, i).join("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const each = parts.slice(0, i).join("/");
       // Directories in the changes scope start open; in the files scope, closed.
-      if (this.scope !== "files") toggled.delete(directory);
-      else toggled.add(directory);
+      if (this.scope !== "files") toggled.delete(each);
+      else toggled.add(each);
     }
+  }
+
+  /** Files on disk as far as the app knows: listed, or new, and not deleted. */
+  knownFiles() {
+    const { changes } = this.snapshot;
+    const paths = new Set(this.files);
+    for (const path in changes)
+      if (changes[path].status === "D") paths.delete(path);
+      else paths.add(path);
+    return paths;
   }
 
   toggle(directory: string) {
