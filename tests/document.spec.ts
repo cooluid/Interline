@@ -116,7 +116,10 @@ test("超过大小上限的文件只显示提示", async ({ page }) => {
   await expect(page.locator("#file-info")).toContainText("文本文件");
   await expect(page.locator("#file-info")).toContainText("10 MB");
   await expect(page.locator("#editor")).toBeHidden();
-  await expect(page.locator("#file-tools")).toBeHidden();
+  await expect(page.locator("#view-modes")).toBeHidden();
+  await expect(page.locator("#save")).toBeHidden();
+  // A code editor can still open it.
+  await expect(page.locator("#open-external")).toBeVisible();
 });
 
 test("Git LFS 没有提交时内容的文件：直接看当前内容，并说明原因", async ({

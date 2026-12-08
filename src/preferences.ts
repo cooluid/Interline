@@ -23,6 +23,8 @@ export interface Preferences {
   autoFetch: boolean;
   /** Check for new versions of the app, and download them, in the background. */
   autoUpdate: boolean;
+  /** The code editor files open in; null takes the first one installed. */
+  externalEditor: string | null;
 }
 
 export const SIDEBAR_MIN = 200;
@@ -48,6 +50,7 @@ const defaults: Preferences = {
   sidebarHidden: false,
   autoFetch: true,
   autoUpdate: true,
+  externalEditor: null,
 };
 
 function load(): Preferences {
@@ -85,6 +88,8 @@ function load(): Preferences {
     sidebarHidden: saved.sidebarHidden === true,
     autoFetch: saved.autoFetch !== false,
     autoUpdate: saved.autoUpdate !== false,
+    externalEditor:
+      typeof saved.externalEditor === "string" ? saved.externalEditor : null,
   };
 }
 

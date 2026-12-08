@@ -18,6 +18,7 @@ export const en: Record<keyof typeof zh, Message> = {
   "discard.changes": "Discard Changes",
   "discard.restore": "Restore File",
   "discard.deleteNew": "Delete New File",
+  "editor.open": "Open in {name} ({key})",
 
   // Sidebar
   "sidebar.resize": "Resize the sidebar (double-click to reset)",
@@ -280,6 +281,13 @@ export const en: Record<keyof typeof zh, Message> = {
   "settings.appearance": "Appearance",
   "settings.editor": "Editor",
   "settings.model": "Commit Messages",
+  "settings.general.summary":
+    "Interface language, background updates, and opening files from the Finder.",
+  "settings.appearance.summary": "Theme, colours and the editor's text size.",
+  "settings.editor.summary":
+    "Wrapping, indentation, and the editor that files open in.",
+  "settings.model.summary":
+    "The model service that writes commit messages when you click Generate.",
   "settings.about": "About",
   "settings.language": "Language",
   "settings.language.system": "System",
@@ -304,6 +312,27 @@ export const en: Record<keyof typeof zh, Message> = {
   "settings.tabSize": "Tab size",
   "settings.tabSize.hint":
     "How many columns a tab takes. New indentation follows the file (tabs or spaces); files without indentation use this many spaces.",
+  "settings.defaultApp": "Default app",
+  "settings.defaultApp.make": "Make Default",
+  "settings.defaultApp.done": "Default",
+  "settings.defaultApp.restore": "Restore Previous Apps",
+  "settings.defaultApp.none":
+    "Once Interline is the default, double-clicking these text and code files in the Finder opens their project in Interline, with the file selected.",
+  "settings.defaultApp.some":
+    "Interline opens {count} of these {total} kinds of file now. Making it the default changes the rest.",
+  "settings.defaultApp.all":
+    "Double-clicking these {total} kinds of file in the Finder opens their project in Interline, with the file selected.",
+  "settings.defaultApp.kinds": "Which files ({count} kinds)",
+  "settings.defaultApp.note":
+    "To macOS, .ts is also a video format: once Interline is the default, such videos go to Interline too.",
+  "settings.defaultApp.unavailable":
+    "Only an installed copy of Interline can become the default app, not a development build.",
+  "settings.externalEditor": "External editor",
+  "settings.externalEditor.none": "None found",
+  "settings.externalEditor.hint":
+    "{key} or the button in the title bar opens the current file in this editor, at the cursor's line. Unsaved edits are saved first.",
+  "settings.externalEditor.noneHint":
+    "Works with Visual Studio Code, Cursor, Windsurf, VSCodium, Zed, Sublime Text and Xcode. Reopen Settings after installing one.",
   "settings.about.version": "Version {version}",
   "settings.about.summary":
     "A desktop app for reviewing local changes, editing text, and committing and pushing.",

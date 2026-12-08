@@ -5,9 +5,11 @@ import {
   type EditorState,
   type Extension,
 } from "@codemirror/state";
+import { setBase } from "./change-markers";
 import {
   comparisonState,
   editableState,
+  goToChange,
   openSearch,
   settingsEffects,
   settingsVersion,
@@ -25,16 +27,18 @@ export class DocumentEditor {
   private readonly view: EditorView;
   private readonly extensions: Extension;
   private content: Page;
-  private comparison?: Page & { base: string };
+  private comparison?: Page & { base: string | null };
   private active: Page;
   private serialized?: string;
+  /** The committed text; null where there is none, as in a folder that isn't a repository. */
+  private base: string | null;
 
   constructor(
     parent: HTMLElement,
     languageExtensions: Extension,
     text: string,
     mode: DocumentMode,
-    base: string,
+    base: string | null,
     onUpdate: () => void,
   ) {
     this.extensions = [
@@ -49,11 +53,12 @@ export class DocumentEditor {
       }),
     ];
     this.serialized = text;
+    this.base = base;
     this.content = {
-      state: editableState(text, this.extensions),
+      state: editableState(text, base, this.extensions),
       version: settingsVersion(),
     };
-    this.active = this.page(mode, base);
+    this.active = this.page(mode);
     this.view = new EditorView({ parent, state: this.active.state });
   }
 
@@ -73,20 +78,35 @@ export class DocumentEditor {
     };
   }
 
-  private page(mode: DocumentMode, base: string): Page {
+  private page(mode: DocumentMode): Page {
     if (mode === "edit") return this.content;
+    const { base } = this;
     if (!this.comparison || this.comparison.base !== base) {
       this.comparison = {
         base,
         version: settingsVersion(),
-        state: comparisonState(this.content.state.doc, base, this.extensions),
+        state: comparisonState(
+          this.content.state.doc,
+          base ?? "",
+          this.extensions,
+        ),
       };
     }
     return this.comparison;
   }
 
-  show(mode: DocumentMode, base: string) {
-    const next = this.page(mode, base);
+  /** A new committed text: the editing view marks the lines that differ from it instead. */
+  private setBase(base: string | null) {
+    if (base === this.base) return;
+    this.base = base;
+    const effects = setBase.of(base);
+    if (this.active === this.content) this.view.dispatch({ effects });
+    else this.content.state = this.content.state.update({ effects }).state;
+  }
+
+  show(mode: DocumentMode, base: string | null) {
+    this.setBase(base);
+    const next = this.page(mode);
     if (next === this.active) return;
     // Settings may have changed while this page was hidden.
     this.refresh(next);
@@ -104,16 +124,17 @@ export class DocumentEditor {
     this.view.dispatch({ effects: scroll });
   }
 
-  replaceFromDisk(text: string, mode: DocumentMode, base: string) {
+  replaceFromDisk(text: string, mode: DocumentMode, base: string | null) {
     const { anchor, head } = this.active.state.selection.main;
     const { scrollLeft, scrollTop } = this.view.scrollDOM;
     this.comparison = undefined;
     this.serialized = text;
+    this.base = base;
     this.content = {
-      state: editableState(text, this.extensions),
+      state: editableState(text, base, this.extensions),
       version: settingsVersion(),
     };
-    this.active = this.page(mode, base);
+    this.active = this.page(mode);
     const length = this.active.state.doc.length;
     this.active.state = this.active.state.update({
       selection: EditorSelection.range(
@@ -150,6 +171,10 @@ export class DocumentEditor {
   /** Opens the search panel, as Ctrl+F or ⌘F in the editor would. */
   find() {
     openSearch(this.view);
+  }
+  /** Moves to the next or previous change, as ⌥F5 and ⇧⌥F5 in the editor would. */
+  goToChange(direction: 1 | -1) {
+    return goToChange(this.view, direction);
   }
   destroy() {
     this.view.destroy();

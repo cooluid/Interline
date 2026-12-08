@@ -42,6 +42,7 @@ import {
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { tags } from "@lezer/highlight";
 import { unifiedMergeView } from "@codemirror/merge";
+import { changeMarkers, nextChange, previousChange } from "./change-markers";
 import { currentLocale, t } from "./i18n";
 import { languageSupport } from "./languages";
 import { preferences, updatePreferences } from "./preferences";
@@ -181,6 +182,9 @@ const vscodeKeymap: KeyBinding[] = [
   { key: "Mod-l", run: selectLine, preventDefault: true },
   { key: "Shift-Alt-a", run: toggleBlockComment },
   { key: "Alt-z", run: toggleWordWrap, preventDefault: true },
+  // Next and previous change, in the editing view and in the comparison.
+  { key: "Alt-F5", run: nextChange, preventDefault: true },
+  { key: "Shift-Alt-F5", run: previousChange, preventDefault: true },
 ];
 
 /** Control and invisible characters, without tabs, line ends or a byte order mark. */
@@ -200,6 +204,11 @@ function foldMarker(open: boolean) {
 
 export function openSearch(view: EditorView) {
   openSearchPanel(view);
+}
+
+/** Moves to the next or previous change, as ⌥F5 and ⇧⌥F5 do in the editor. */
+export function goToChange(view: EditorView, direction: 1 | -1) {
+  return (direction > 0 ? nextChange : previousChange)(view);
 }
 
 /**
@@ -284,8 +293,10 @@ export async function fileExtensions(path: string): Promise<Extension> {
   ];
 }
 
+/** The editing view; `base` is the committed text, whose changed lines get marked. */
 export function editableState(
   text: string,
+  base: string | null,
   extensions: Extension,
 ): EditorState {
   // CRLF only when every line ends that way. Not with a lookbehind assertion: WebKit before
@@ -303,6 +314,7 @@ export function editableState(
       closeBrackets(),
       indentOnInput(),
       bracketMatching(),
+      changeMarkers(base),
     ],
   });
 }

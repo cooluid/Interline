@@ -18,6 +18,7 @@ export const zh = {
   "discard.changes": "放弃改动",
   "discard.restore": "恢复文件",
   "discard.deleteNew": "删除新文件",
+  "editor.open": "在 {name} 中打开 ({key})",
 
   // Sidebar
   "sidebar.resize": "调整侧栏宽度（双击恢复默认）",
@@ -257,6 +258,10 @@ export const zh = {
   "settings.appearance": "外观",
   "settings.editor": "编辑器",
   "settings.model": "提交说明",
+  "settings.general.summary": "界面语言、后台更新，以及从访达打开文件。",
+  "settings.appearance.summary": "主题、配色和编辑器的字号。",
+  "settings.editor.summary": "换行、缩进，以及用哪个编辑器打开当前文件。",
+  "settings.model.summary": "点「生成说明」时，用这里的模型服务写提交说明。",
   "settings.about": "关于",
   "settings.language": "界面语言",
   "settings.language.system": "跟随系统",
@@ -281,6 +286,27 @@ export const zh = {
   "settings.tabSize": "缩进宽度",
   "settings.tabSize.hint":
     "Tab 显示为几个空格宽。新加的缩进跟随文件已有的方式（Tab 或空格），没有缩进的文件用这个宽度的空格。",
+  "settings.defaultApp": "默认打开方式",
+  "settings.defaultApp.make": "设为默认",
+  "settings.defaultApp.done": "已是默认",
+  "settings.defaultApp.restore": "恢复原来的打开方式",
+  "settings.defaultApp.none":
+    "设为默认后，在访达里双击下面这些文本和代码文件，会用 Interline 打开它所在的项目并选中它。",
+  "settings.defaultApp.some":
+    "Interline 现在是其中 {count} 种的默认打开方式（共 {total} 种）。设为默认会改掉其余的。",
+  "settings.defaultApp.all":
+    "在访达里双击下面这 {total} 种文件，会用 Interline 打开它所在的项目并选中它。",
+  "settings.defaultApp.kinds": "包括哪些文件（{count} 种）",
+  "settings.defaultApp.note":
+    ".ts 在 macOS 上也是一种视频格式的扩展名，设为默认后，这类视频也会交给 Interline。",
+  "settings.defaultApp.unavailable":
+    "只有安装好的 Interline 才能设为默认打开方式，开发版不行。",
+  "settings.externalEditor": "外部编辑器",
+  "settings.externalEditor.none": "没有找到",
+  "settings.externalEditor.hint":
+    "按 {key} 或点标题栏上的按钮，在这个编辑器里打开当前文件，并跳到光标所在的行。有未保存的修改时先保存。",
+  "settings.externalEditor.noneHint":
+    "支持 Visual Studio Code、Cursor、Windsurf、VSCodium、Zed、Sublime Text 和 Xcode。装好以后重新打开设置。",
   "settings.about.version": "版本 {version}",
   "settings.about.summary": "浏览本地改动、编辑文本并提交推送的桌面应用。",
   "settings.about.credits": "基于 Tauri 与 CodeMirror 构建 · MIT 许可证",

@@ -1,4 +1,6 @@
+import { DefaultAppSetting } from "./default-app";
 import { el } from "./dom";
+import { externalEditorKey, type ExternalEditors } from "./external-editor";
 import { t } from "./i18n";
 import {
   onPreferencesChange,
@@ -31,14 +33,24 @@ export class SettingsDialog {
   readonly dialog = el<HTMLDialogElement>("settings-dialog");
   private section: Section = "general";
   private version = "";
+  private readonly defaultApp = new DefaultAppSetting();
 
-  constructor(version: () => Promise<string>) {
+  constructor(
+    version: () => Promise<string>,
+    private readonly editors: ExternalEditors,
+  ) {
     for (const section of SECTIONS) {
       const tab = this.tab(section);
       tab.onclick = () => this.select(section);
       tab.onkeydown = (event) => this.moveBetweenTabs(event, section);
     }
     el("close-settings").onclick = () => this.dialog.close();
+    // The section list has the focus when the window opens; its ring shows only once the
+    // keyboard moves around, so that opening the window doesn't look like an error.
+    this.dialog.addEventListener("keydown", (event) => {
+      if (["Tab", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key))
+        this.dialog.classList.add("keyboard");
+    });
 
     select("pref-locale").onchange = (event) =>
       updatePreferences({
@@ -68,6 +80,10 @@ export class SettingsDialog {
       });
     el<HTMLInputElement>("pref-wrap").onchange = (event) =>
       updatePreferences({ wrap: (event.target as HTMLInputElement).checked });
+    select("pref-external-editor").onchange = (event) =>
+      updatePreferences({
+        externalEditor: (event.target as HTMLSelectElement).value,
+      });
     // ⌥Z, say, can change a setting while the window is open.
     onPreferencesChange(() => this.sync());
 
@@ -87,8 +103,14 @@ export class SettingsDialog {
   /** Opens at `section`, or where the user last was. */
   show(section: Section | "last" = "last") {
     this.sync();
+    // An editor may have been installed since the app started, or defaults changed.
+    void this.editors.load().then(() => this.renderEditors());
+    void this.defaultApp.load();
     this.select(section === "last" ? this.section : section);
-    if (!this.open) this.dialog.showModal();
+    if (!this.open) {
+      this.dialog.classList.remove("keyboard");
+      this.dialog.showModal();
+    }
     this.tab(this.section).focus();
   }
 
@@ -100,6 +122,24 @@ export class SettingsDialog {
     el("about-version").textContent = this.version
       ? t("settings.about.version", { version: this.version })
       : "";
+    this.renderEditors();
+    this.defaultApp.render();
+  }
+
+  /** The editors found on this machine, or a note on which ones are supported. */
+  private renderEditors() {
+    const field = select("pref-external-editor");
+    const { list, current } = this.editors;
+    field.replaceChildren(
+      ...(list.length
+        ? list.map((editor) => new Option(editor.name, editor.id))
+        : [new Option(t("settings.externalEditor.none"), "")]),
+    );
+    field.disabled = !list.length;
+    field.value = current?.id ?? "";
+    el("external-editor-hint").textContent = list.length
+      ? t("settings.externalEditor.hint", { key: externalEditorKey })
+      : t("settings.externalEditor.noneHint");
   }
 
   private tab(section: Section) {
@@ -149,5 +189,6 @@ export class SettingsDialog {
     el<HTMLInputElement>("pref-wrap").checked = settings.wrap;
     el<HTMLInputElement>("pref-auto-fetch").checked = settings.autoFetch;
     el<HTMLInputElement>("pref-auto-update").checked = settings.autoUpdate;
+    this.renderEditors();
   }
 }

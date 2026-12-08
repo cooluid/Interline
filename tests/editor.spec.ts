@@ -124,3 +124,72 @@ test("Alt+Z 切换自动换行，重新打开后保持", async ({ page }) => {
   await page.keyboard.press("Alt+z");
   await expect(content).not.toHaveClass(/cm-lineWrapping/);
 });
+
+test("编辑时行号旁标出改过的行，⌥F5 和 ⇧⌥F5 在改动之间跳转", async ({
+  page,
+}) => {
+  await openForEditing(page, "example.txt");
+  const mod = await modifier(page);
+  const marks = (kind: string) => page.locator(`#editor .cm-change-${kind}`);
+  await expect(
+    page.locator("#editor .cm-changeGutter [class*='cm-change-']"),
+  ).toHaveCount(0);
+
+  // Line 3 changed, a line added after line 6, and "Line 10" deleted.
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("new");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press(mod + "+l");
+  await page.keyboard.press("Backspace");
+  await expect(marks("modified")).toHaveCount(1);
+  await expect(marks("added")).toHaveCount(1);
+  await expect(marks("deleted")).toHaveCount(1);
+
+  await page.keyboard.press(mod + "+Home");
+  await page.keyboard.press("Alt+F5");
+  await expect(cursor(page)).toHaveText(/^行 3 /);
+  await page.keyboard.press("Alt+F5");
+  await expect(cursor(page)).toHaveText(/^行 7 /);
+  await page.keyboard.press("Alt+F5");
+  await expect(cursor(page)).toHaveText(/^行 11 /);
+  // Past the last change it starts again from the first, both ways.
+  await page.keyboard.press("Alt+F5");
+  await expect(cursor(page)).toHaveText(/^行 3 /);
+  await page.keyboard.press("Shift+Alt+F5");
+  await expect(cursor(page)).toHaveText(/^行 11 /);
+
+  // Undoing every edit leaves nothing marked.
+  for (let i = 0; i < 6; i++) await page.keyboard.press(mod + "+z");
+  await expect(page.locator("#status")).toHaveText("已保存");
+  await expect(
+    page.locator("#editor .cm-changeGutter [class*='cm-change-']"),
+  ).toHaveCount(0);
+});
+
+test("没有提交过的文件不标改动", async ({ page }) => {
+  await page.getByRole("treeitem", { name: "short.txt" }).click();
+  await page.locator("#edit-mode").click();
+  await page.keyboard.type("new text");
+  await expect(page.locator("#status")).toHaveText("尚未保存");
+  await expect(
+    page.locator("#editor .cm-changeGutter [class*='cm-change-']"),
+  ).toHaveCount(0);
+});
+
+test("改动对照里 ⌥F5 跳到改动处，焦点在文件树上时也可以", async ({ page }) => {
+  await page.locator('[data-path="large.txt"]').click();
+  await expect(page.locator("#diff-mode")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.locator('[data-path="large.txt"]').focus();
+  await page.keyboard.press("Alt+F5");
+  await expect(cursor(page)).toHaveText(/^行 1000 /);
+  await expect(page.locator(".cm-content")).toBeFocused();
+});

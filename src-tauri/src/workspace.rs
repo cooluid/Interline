@@ -296,6 +296,28 @@ pub fn project(path: &str) -> Result<Project, String> {
     })
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// What to open for a file or folder from the Finder: the project, and the file to show in it,
+/// by its path in the project. A file opens the repository it is in, or its folder when it is
+/// in none; a folder opens as a project of its own.
+pub fn locate(path: &Path) -> Result<(PathBuf, Option<String>), String> {
+    let target =
+        fs::canonicalize(path).map_err(io_error(tr!("无法打开文件", "Couldn't open the file")))?;
+    if target.is_dir() {
+        return Ok((project(&target.to_string_lossy())?.root, None));
+    }
+    let folder = target.parent().unwrap_or(&target);
+    let root = project(&folder.to_string_lossy())?.root;
+    let file = target.strip_prefix(&root).ok().map(|relative| {
+        relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/")
+    });
+    Ok((root, file))
+}
+
 /// Filter drivers can run during `git status`. Only drivers from the user's own global or
 /// system config (such as Git LFS) are trusted; those defined by the repository are disabled.
 pub(crate) fn untrusted_filters(root: &Path) -> Result<Vec<String>, String> {
@@ -1192,6 +1214,32 @@ mod tests {
                 ("sub", Status::Modified, None),
             ]
         );
+    }
+
+    // Files come from the file manager only on macOS.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_from_the_finder_opens_its_repository_or_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let repo = root.join("repo");
+        fs::create_dir_all(repo.join("src/deep")).unwrap();
+        assert!(checked_git(&repo, &["init", "-q"]).is_ok());
+        fs::write(repo.join("src/deep/app.ts"), "a\n").unwrap();
+        fs::create_dir(root.join("loose")).unwrap();
+        fs::write(root.join("loose/notes.txt"), "n\n").unwrap();
+
+        assert_eq!(
+            locate(&repo.join("src/deep/app.ts")).unwrap(),
+            (repo.clone(), Some("src/deep/app.ts".into()))
+        );
+        // A folder in a repository opens the repository, as choosing it to open does.
+        assert_eq!(locate(&repo.join("src")).unwrap(), (repo.clone(), None));
+        assert_eq!(
+            locate(&root.join("loose/notes.txt")).unwrap(),
+            (root.join("loose"), Some("notes.txt".into()))
+        );
+        assert!(locate(&root.join("missing.txt")).is_err());
     }
 
     #[test]

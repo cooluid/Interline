@@ -202,6 +202,18 @@ let confirmAnswer = true;
 let prompts = 0;
 let lastPrompt = "";
 const calls: { command: string; args: Record<string, unknown> }[] = [];
+
+/** The kinds of file Interline can open by default, and those it does: the app before. */
+const defaultAppExtensions = ["txt", "md", "js", "ts", "json"];
+const defaultApps = new Map<string, string>();
+/** `?dev-build`: a development build, which cannot become the default app. */
+const defaultAppStatus = () => ({
+  supported: !options.has("no-default-app"),
+  available: !options.has("dev-build"),
+  extensions: defaultAppExtensions,
+  defaults: [...defaultApps.keys()],
+  restorable: defaultApps.size > 0,
+});
 const failures = new Map<string, string>();
 const warnings = new Map<string, string>();
 /** The system language the fake backend reports: `?locale=en-US` overrides it. */
@@ -269,6 +281,9 @@ const fixture = {
   setChange: (path: string, change: Change) => void (changes[path] = change),
   /** Reports a file system change the way the Rust watcher does. */
   changed: () => emit("workspace-changed", root),
+  /** The Finder asks the app to open `file` in the project at `at`, as a double click does. */
+  openFile: (file: string | null, at = root) =>
+    emit("open-file", { root: at, file }),
   answerConfirm: (answer: boolean) => void (confirmAnswer = answer),
   prompts: () => prompts,
   /** The text of the last confirmation the app asked for. */
@@ -437,7 +452,7 @@ mockIPC(
     const input = args as Record<string, unknown>;
     const path = input.path as string;
     if (
-      !/^(read_|list_|open_project|window_start|fetch_in_background|plugin:event|plugin:app|system_locale|set_locale|update_status|check_for_updates|restart_to_update|cancel_restart)/.test(
+      !/^(read_|list_|open_project|window_start|fetch_in_background|default_app_status|plugin:event|plugin:app|system_locale|set_locale|update_status|check_for_updates|restart_to_update|cancel_restart)/.test(
         command,
       )
     )
@@ -456,15 +471,41 @@ mockIPC(
         return operation(command, () => {}).then(() => "调整所选文件");
       }
       case "window_start":
-        // `?second` is a window other than the first; `?open=` one opened on a project.
+        // `?second` is a window other than the first; `?open=` one opened on a project,
+        // and `&file=` a file to show in it, as when the Finder starts the app for a file.
         return {
           main: !options.has("second") && !options.has("open"),
           open: options.get("open"),
+          file: options.get("file"),
         };
+      case "default_app_status":
+        return defaultAppStatus();
+      case "make_default_app":
+        if (failures.has(command)) {
+          const message = failures.get(command);
+          failures.delete(command);
+          throw message;
+        }
+        for (const extension of defaultAppExtensions)
+          if (!defaultApps.has(extension))
+            defaultApps.set(extension, "/Applications/TextEdit.app");
+        return defaultAppStatus();
+      case "restore_default_apps":
+        defaultApps.clear();
+        return defaultAppStatus();
       case "new_window":
       case "reveal_file":
       case "open_link":
+      case "open_in_editor":
         return null;
+      case "list_editors":
+        // `?no-editors`: a machine without a supported code editor.
+        return options.has("no-editors")
+          ? []
+          : [
+              { id: "vscode", name: "Visual Studio Code" },
+              { id: "zed", name: "Zed" },
+            ];
       case "plugin:dialog|open": {
         const folder = nextFolder;
         nextFolder = null;

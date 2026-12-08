@@ -39,6 +39,11 @@ import {
   Settings2,
   Sparkles,
   CircleArrowUp,
+  SquareArrowOutUpRight,
+  SlidersHorizontal,
+  Palette,
+  Info,
+  X,
   type IconNode,
 } from "lucide";
 
@@ -82,6 +87,11 @@ const icons = {
   settings: Settings2,
   generate: Sparkles,
   update: CircleArrowUp,
+  external: SquareArrowOutUpRight,
+  sliders: SlidersHorizontal,
+  palette: Palette,
+  info: Info,
+  close: X,
 } satisfies Record<string, IconNode>;
 export type IconName = keyof typeof icons;
 

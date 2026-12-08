@@ -1957,12 +1957,17 @@ name = "interline"
 version = "0.1.7"
 dependencies = [
  "base64 0.23.1",
+ "block2",
  "chardetng",
  "encoding_rs",
  "ignore",
  "keyring",
  "libc",
  "notify",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-uniform-type-identifiers",
  "reqwest",
  "serde",
  "serde_json",

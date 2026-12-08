@@ -1,4 +1,10 @@
-import { changeLabel, FILE_LIST_LIMIT, type Snapshot } from "./api";
+import {
+  changeLabel,
+  FILE_LIST_LIMIT,
+  type EditorChoice,
+  type Snapshot,
+} from "./api";
+import { externalEditorKey } from "./external-editor";
 import { button, el, icon } from "./dom";
 import { preferences } from "./preferences";
 import { currentLocale, t } from "./i18n";
@@ -24,6 +30,8 @@ export interface ViewActions extends MarkdownHost {
   backgroundFetch(): { running: boolean; failure: string };
   /** Shows a project file in the Finder. */
   reveal(path: string): void;
+  /** The code editor that files open in, if one is installed. */
+  externalEditor(): EditorChoice | undefined;
   toggle(path: string): void;
   renderAssistant(): void;
 }
@@ -231,7 +239,21 @@ export class View {
 
     const discardable = operations.discardable;
     const history = workspace.scope === "history";
-    el("file-tools").hidden = history || (!editor && !discardable);
+    const external = this.actions.externalEditor();
+    // Text, including text too large to show here; not pictures or other binary files.
+    const openable =
+      !!external &&
+      !!file?.exists &&
+      !file.directory &&
+      change?.status !== "N" &&
+      (!!editor || (file.tooLarge && !file.binary));
+    el("file-tools").hidden = history || (!editor && !discardable && !openable);
+    button("open-external").hidden = !openable;
+    if (external)
+      label(
+        "open-external",
+        t("editor.open", { name: external.name, key: externalEditorKey }),
+      );
     el("view-modes").hidden = !editor;
     button("save").hidden = !editor;
     button("save").disabled =

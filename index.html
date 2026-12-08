@@ -66,6 +66,9 @@
               </button>
               <button id="preview-mode" hidden></button>
             </div>
+            <button id="open-external" class="icon-button" hidden>
+              <i data-icon="external"></i>
+            </button>
             <button
               id="discard"
               class="icon-button"
@@ -522,45 +525,45 @@
               role="tab"
               id="tab-general"
               aria-controls="panel-general"
-              data-i18n="settings.general"
             >
-              通用
+              <i data-icon="sliders"></i
+              ><span data-i18n="settings.general">通用</span>
             </button>
             <button
               type="button"
               role="tab"
               id="tab-appearance"
               aria-controls="panel-appearance"
-              data-i18n="settings.appearance"
             >
-              外观
+              <i data-icon="palette"></i
+              ><span data-i18n="settings.appearance">外观</span>
             </button>
             <button
               type="button"
               role="tab"
               id="tab-editor"
               aria-controls="panel-editor"
-              data-i18n="settings.editor"
             >
-              编辑器
+              <i data-icon="code"></i
+              ><span data-i18n="settings.editor">编辑器</span>
             </button>
             <button
               type="button"
               role="tab"
               id="tab-model"
               aria-controls="panel-model"
-              data-i18n="settings.model"
             >
-              提交说明
+              <i data-icon="generate"></i
+              ><span data-i18n="settings.model">提交说明</span>
             </button>
             <button
               type="button"
               role="tab"
               id="tab-about"
               aria-controls="panel-about"
-              data-i18n="settings.about"
             >
-              关于
+              <i data-icon="info"></i
+              ><span data-i18n="settings.about">关于</span>
             </button>
           </div>
         </nav>
@@ -570,35 +573,115 @@
             role="tabpanel"
             aria-labelledby="tab-general"
           >
-            <h3 data-i18n="settings.general">通用</h3>
-            <label class="setting-row">
-              <span data-i18n="settings.language">界面语言</span>
-              <select id="pref-locale">
-                <option value="system" data-i18n="settings.language.system">
-                  跟随系统
-                </option>
-                <option value="zh-CN">简体中文</option>
-                <option value="en">English</option>
-              </select>
-            </label>
-            <p class="setting-hint" data-i18n="settings.language.hint">
-              也会改变菜单和 Git 操作的提示语言。
-            </p>
-            <label class="setting-row">
-              <span data-i18n="settings.autoFetch">自动获取远程更新</span>
-              <input id="pref-auto-fetch" type="checkbox" class="switch" />
-            </label>
-            <p class="setting-hint" data-i18n="settings.autoFetch.hint">
-              打开项目、切回窗口时，以及每隔 5
-              分钟，在后台获取当前分支的远程更新。
-            </p>
-            <label class="setting-row">
-              <span data-i18n="settings.autoUpdate">自动更新</span>
-              <input id="pref-auto-update" type="checkbox" class="switch" />
-            </label>
-            <p class="setting-hint" data-i18n="settings.autoUpdate.hint">
-              不时检查新版本，在后台下载好，重新启动后生效。
-            </p>
+            <header class="settings-header">
+              <h3 data-i18n="settings.general">通用</h3>
+              <p data-i18n="settings.general.summary">
+                界面语言、后台更新，以及从访达打开文件。
+              </p>
+            </header>
+            <div class="setting-group">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <label for="pref-locale" data-i18n="settings.language"
+                    >界面语言</label
+                  >
+                  <p id="pref-locale-hint" data-i18n="settings.language.hint">
+                    也会改变菜单和 Git 操作的提示语言。
+                  </p>
+                </div>
+                <select id="pref-locale" aria-describedby="pref-locale-hint">
+                  <option value="system" data-i18n="settings.language.system">
+                    跟随系统
+                  </option>
+                  <option value="zh-CN">简体中文</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-group">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <label for="pref-auto-fetch" data-i18n="settings.autoFetch"
+                    >自动获取远程更新</label
+                  >
+                  <p
+                    id="pref-auto-fetch-hint"
+                    data-i18n="settings.autoFetch.hint"
+                  >
+                    打开项目、切回窗口时，以及每隔 5
+                    分钟，在后台获取当前分支的远程更新。
+                  </p>
+                </div>
+                <input
+                  id="pref-auto-fetch"
+                  type="checkbox"
+                  class="switch"
+                  aria-describedby="pref-auto-fetch-hint"
+                />
+              </div>
+              <div class="setting-row">
+                <div class="setting-text">
+                  <label for="pref-auto-update" data-i18n="settings.autoUpdate"
+                    >自动更新</label
+                  >
+                  <p
+                    id="pref-auto-update-hint"
+                    data-i18n="settings.autoUpdate.hint"
+                  >
+                    不时检查新版本，在后台下载好，重新启动后生效。
+                  </p>
+                </div>
+                <input
+                  id="pref-auto-update"
+                  type="checkbox"
+                  class="switch"
+                  aria-describedby="pref-auto-update-hint"
+                />
+              </div>
+            </div>
+            <div id="default-app" class="setting-group" hidden>
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-label" data-i18n="settings.defaultApp"
+                    >默认打开方式</span
+                  >
+                  <p id="default-app-state"></p>
+                </div>
+                <div class="setting-actions">
+                  <button
+                    id="default-app-restore"
+                    type="button"
+                    class="text-button"
+                    data-i18n="settings.defaultApp.restore"
+                    hidden
+                  >
+                    恢复原来的打开方式
+                  </button>
+                  <button
+                    id="default-app-make"
+                    type="button"
+                    class="setting-button"
+                  >
+                    设为默认
+                  </button>
+                </div>
+              </div>
+              <p
+                id="default-app-error"
+                class="setting-error"
+                role="alert"
+                hidden
+              ></p>
+              <details class="setting-more">
+                <summary id="default-app-summary"></summary>
+                <p id="default-app-kinds" class="setting-kinds"></p>
+                <p data-i18n="settings.defaultApp.note">
+                  .ts 在 macOS
+                  上也是一种视频格式的扩展名，设为默认后，这类视频也会交给
+                  Interline。
+                </p>
+              </details>
+            </div>
           </section>
           <section
             id="panel-appearance"
@@ -606,69 +689,101 @@
             aria-labelledby="tab-appearance"
             hidden
           >
-            <h3 data-i18n="settings.appearance">外观</h3>
-            <fieldset class="setting-row">
-              <legend data-i18n="settings.theme">主题</legend>
-              <div class="segmented">
-                <label>
-                  <input type="radio" name="pref-theme" value="system" /><span
-                    data-i18n="settings.theme.system"
-                    >跟随系统</span
-                  >
-                </label>
-                <label>
-                  <input type="radio" name="pref-theme" value="light" /><span
-                    data-i18n="settings.theme.light"
-                    >浅色</span
-                  >
-                </label>
-                <label>
-                  <input type="radio" name="pref-theme" value="dark" /><span
-                    data-i18n="settings.theme.dark"
-                    >深色</span
-                  >
-                </label>
+            <header class="settings-header">
+              <h3 data-i18n="settings.appearance">外观</h3>
+              <p data-i18n="settings.appearance.summary">
+                主题、配色和编辑器的字号。
+              </p>
+            </header>
+            <div class="setting-group">
+              <div
+                class="setting-row"
+                role="radiogroup"
+                aria-labelledby="theme-label"
+              >
+                <span
+                  id="theme-label"
+                  class="setting-label"
+                  data-i18n="settings.theme"
+                  >主题</span
+                >
+                <div class="segmented">
+                  <label>
+                    <input type="radio" name="pref-theme" value="system" /><span
+                      data-i18n="settings.theme.system"
+                      >跟随系统</span
+                    >
+                  </label>
+                  <label>
+                    <input type="radio" name="pref-theme" value="light" /><span
+                      data-i18n="settings.theme.light"
+                      >浅色</span
+                    >
+                  </label>
+                  <label>
+                    <input type="radio" name="pref-theme" value="dark" /><span
+                      data-i18n="settings.theme.dark"
+                      >深色</span
+                    >
+                  </label>
+                </div>
               </div>
-            </fieldset>
-            <fieldset class="setting-block">
-              <legend data-i18n="settings.palette">配色</legend>
-              <div class="palettes">
-                <label class="palette-choice" data-palette-sample="paper">
-                  <input type="radio" name="pref-palette" value="paper" />
-                  <span class="palette-swatch" aria-hidden="true"
-                    ><i></i><i></i><i></i><i></i
-                  ></span>
-                  <span data-i18n="settings.palette.paper">纸张</span>
-                </label>
-                <label class="palette-choice" data-palette-sample="slate">
-                  <input type="radio" name="pref-palette" value="slate" />
-                  <span class="palette-swatch" aria-hidden="true"
-                    ><i></i><i></i><i></i><i></i
-                  ></span>
-                  <span data-i18n="settings.palette.slate">石板</span>
-                </label>
-                <label class="palette-choice" data-palette-sample="contrast">
-                  <input type="radio" name="pref-palette" value="contrast" />
-                  <span class="palette-swatch" aria-hidden="true"
-                    ><i></i><i></i><i></i><i></i
-                  ></span>
-                  <span data-i18n="settings.palette.contrast">高对比度</span>
-                </label>
+              <div
+                class="setting-stack"
+                role="radiogroup"
+                aria-labelledby="palette-label"
+              >
+                <span
+                  id="palette-label"
+                  class="setting-label"
+                  data-i18n="settings.palette"
+                  >配色</span
+                >
+                <div class="palettes">
+                  <label class="palette-choice" data-palette-sample="paper">
+                    <input type="radio" name="pref-palette" value="paper" />
+                    <span class="palette-preview" aria-hidden="true"
+                      ><i></i><i></i><i></i><i></i
+                    ></span>
+                    <span data-i18n="settings.palette.paper">纸张</span>
+                  </label>
+                  <label class="palette-choice" data-palette-sample="slate">
+                    <input type="radio" name="pref-palette" value="slate" />
+                    <span class="palette-preview" aria-hidden="true"
+                      ><i></i><i></i><i></i><i></i
+                    ></span>
+                    <span data-i18n="settings.palette.slate">石板</span>
+                  </label>
+                  <label class="palette-choice" data-palette-sample="contrast">
+                    <input type="radio" name="pref-palette" value="contrast" />
+                    <span class="palette-preview" aria-hidden="true"
+                      ><i></i><i></i><i></i><i></i
+                    ></span>
+                    <span data-i18n="settings.palette.contrast">高对比度</span>
+                  </label>
+                </div>
               </div>
-            </fieldset>
-            <label class="setting-row">
-              <span data-i18n="settings.fontSize">编辑器字号</span>
-              <select id="pref-font-size">
-                <option value="11">11</option>
-                <option value="12">12</option>
-                <option value="12.5">12.5</option>
-                <option value="13">13</option>
-                <option value="14">14</option>
-                <option value="15">15</option>
-                <option value="16">16</option>
-                <option value="18">18</option>
-              </select>
-            </label>
+            </div>
+            <div class="setting-group">
+              <div class="setting-row">
+                <label
+                  for="pref-font-size"
+                  class="setting-label"
+                  data-i18n="settings.fontSize"
+                  >编辑器字号</label
+                >
+                <select id="pref-font-size">
+                  <option value="11">11</option>
+                  <option value="12">12</option>
+                  <option value="12.5">12.5</option>
+                  <option value="13">13</option>
+                  <option value="14">14</option>
+                  <option value="15">15</option>
+                  <option value="16">16</option>
+                  <option value="18">18</option>
+                </select>
+              </div>
+            </div>
           </section>
           <section
             id="panel-editor"
@@ -676,26 +791,63 @@
             aria-labelledby="tab-editor"
             hidden
           >
-            <h3 data-i18n="settings.editor">编辑器</h3>
-            <label class="setting-row">
-              <span>
-                <span data-i18n="settings.wrap">自动换行</span>
-                <small id="wrap-hint"></small>
-              </span>
-              <input id="pref-wrap" type="checkbox" class="switch" />
-            </label>
-            <label class="setting-row">
-              <span data-i18n="settings.tabSize">缩进宽度</span>
-              <select id="pref-tab-size">
-                <option value="2">2</option>
-                <option value="4">4</option>
-                <option value="8">8</option>
-              </select>
-            </label>
-            <p class="setting-hint" data-i18n="settings.tabSize.hint">
-              Tab 显示为几个空格宽。新加的缩进跟随文件已有的方式（Tab
-              或空格），没有缩进的文件用这个宽度的空格。
-            </p>
+            <header class="settings-header">
+              <h3 data-i18n="settings.editor">编辑器</h3>
+              <p data-i18n="settings.editor.summary">
+                换行、缩进，以及用哪个编辑器打开当前文件。
+              </p>
+            </header>
+            <div class="setting-group">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <label for="pref-wrap" data-i18n="settings.wrap"
+                    >自动换行</label
+                  >
+                  <p id="wrap-hint"></p>
+                </div>
+                <input
+                  id="pref-wrap"
+                  type="checkbox"
+                  class="switch"
+                  aria-describedby="wrap-hint"
+                />
+              </div>
+              <div class="setting-row">
+                <div class="setting-text">
+                  <label for="pref-tab-size" data-i18n="settings.tabSize"
+                    >缩进宽度</label
+                  >
+                  <p id="pref-tab-size-hint" data-i18n="settings.tabSize.hint">
+                    Tab 显示为几个空格宽。新加的缩进跟随文件已有的方式（Tab
+                    或空格），没有缩进的文件用这个宽度的空格。
+                  </p>
+                </div>
+                <select
+                  id="pref-tab-size"
+                  aria-describedby="pref-tab-size-hint"
+                >
+                  <option value="2">2</option>
+                  <option value="4">4</option>
+                  <option value="8">8</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-group">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <label
+                    for="pref-external-editor"
+                    data-i18n="settings.externalEditor"
+                    >外部编辑器</label
+                  >
+                  <p id="external-editor-hint"></p>
+                </div>
+                <select
+                  id="pref-external-editor"
+                  aria-describedby="external-editor-hint"
+                ></select>
+              </div>
+            </div>
           </section>
           <section
             id="panel-model"
@@ -704,40 +856,47 @@
             hidden
           >
             <form id="model-form">
-              <h3 data-i18n="settings.model.heading">提交说明模型</h3>
-              <label
-                ><span data-i18n="model.provider">服务商</span
-                ><select id="model-provider">
-                  <option value="deepSeek">DeepSeek</option>
-                  <option value="custom" data-i18n="model.custom">
-                    自定义兼容接口
-                  </option>
-                </select></label
-              >
-              <label id="base-field" hidden
-                ><span data-i18n="model.base">API 基础地址</span
-                ><input
-                  id="model-base"
-                  type="url"
-                  placeholder="https://example.com/v1"
-                  spellcheck="false"
-              /></label>
-              <label
-                ><span data-i18n="model.name">模型</span
-                ><input
-                  id="model-name"
-                  required
-                  autocomplete="off"
-                  spellcheck="false"
-              /></label>
-              <label
-                ><span data-i18n="model.key">API Key</span
-                ><input
-                  id="model-key"
-                  type="password"
-                  autocomplete="off"
-                  spellcheck="false"
-              /></label>
+              <header class="settings-header">
+                <h3 data-i18n="settings.model.heading">提交说明模型</h3>
+                <p data-i18n="settings.model.summary">
+                  点「生成说明」时，用这里的模型服务写提交说明。
+                </p>
+              </header>
+              <div class="setting-group">
+                <label class="setting-field"
+                  ><span data-i18n="model.provider">服务商</span
+                  ><select id="model-provider">
+                    <option value="deepSeek">DeepSeek</option>
+                    <option value="custom" data-i18n="model.custom">
+                      自定义兼容接口
+                    </option>
+                  </select></label
+                >
+                <label id="base-field" class="setting-field" hidden
+                  ><span data-i18n="model.base">API 基础地址</span
+                  ><input
+                    id="model-base"
+                    type="url"
+                    placeholder="https://example.com/v1"
+                    spellcheck="false"
+                /></label>
+                <label class="setting-field"
+                  ><span data-i18n="model.name">模型</span
+                  ><input
+                    id="model-name"
+                    required
+                    autocomplete="off"
+                    spellcheck="false"
+                /></label>
+                <label class="setting-field"
+                  ><span data-i18n="model.key">API Key</span
+                  ><input
+                    id="model-key"
+                    type="password"
+                    autocomplete="off"
+                    spellcheck="false"
+                /></label>
+              </div>
               <p id="send-notice"></p>
               <p id="model-error" class="form-error" role="alert" hidden></p>
               <div class="dialog-actions">
@@ -753,7 +912,7 @@
                 <button
                   id="cancel-settings"
                   type="button"
-                  class="quiet"
+                  class="setting-button"
                   data-i18n="cancel"
                 >
                   取消
@@ -806,7 +965,7 @@
           data-i18n-label="settings.close"
           aria-label="关闭"
         >
-          ×
+          <i data-icon="close"></i>
         </button>
       </div>
     </dialog>

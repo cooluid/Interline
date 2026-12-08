@@ -6,6 +6,7 @@ import { open, confirm } from "@tauri-apps/plugin-dialog";
 import { button, el, iconsInPage } from "./dom";
 import { DocumentSession } from "./document-session";
 import { CommitAssistant } from "./commit-assistant";
+import { ExternalEditors } from "./external-editor";
 import { editorSettingsChanged } from "./editor";
 import {
   currentLocale,
@@ -15,7 +16,7 @@ import {
   translatePage,
 } from "./i18n";
 import { Operations } from "./operations";
-import { api } from "./api";
+import { api, type OpenRequest } from "./api";
 import {
   applyAppearance,
   onPreferencesChange,
@@ -105,7 +106,8 @@ new BranchMenu({
   openWorktree: (folder) => run(() => openInNewWindow(folder)),
   error: (error) => showError(error),
 });
-const settingsDialog = new SettingsDialog(getVersion);
+const editors = new ExternalEditors(() => view.status());
+const settingsDialog = new SettingsDialog(getVersion, editors);
 const updates = new Updates(showError);
 const assistant = new CommitAssistant(
   workspace,
@@ -135,6 +137,7 @@ const view: View = new View(
       run(async () => {
         if (workspace.root) await api.revealFile(workspace.root, path);
       }),
+    externalEditor: () => editors.current,
     open: (path) => run(() => openLinked(path)),
     openLink: (url) => run(() => api.openLink(url)),
     picture: async (path) => {
@@ -221,6 +224,25 @@ async function save() {
   if (!operations.running) await doc.save();
 }
 
+/** Opens the file in the user's code editor at the cursor, saving unsaved edits first. */
+async function openExternally() {
+  const editor = editors.current;
+  const root = workspace.root;
+  const { file, path } = doc;
+  if (!editor || !root || !file?.exists || workspace.scope === "history")
+    return;
+  // The editor reads the file from disk. A draft that conflicts with it stays here.
+  if (doc.dirty && !doc.conflicted) await save();
+  const cursor = doc.editor && !doc.preview ? doc.editor.cursor : null;
+  await api.openInEditor(
+    root,
+    path,
+    editor.id,
+    cursor?.line ?? null,
+    cursor?.column ?? null,
+  );
+}
+
 async function commit() {
   const message = el<HTMLTextAreaElement>("commit-message");
   if (await operations.commit(message.value)) {
@@ -266,7 +288,8 @@ async function setScope(next: Scope) {
 /** Commit messages being written, by project, so that switching projects keeps each draft. */
 const messageDrafts = new Map<string, string>();
 
-async function activate(folder: string) {
+/** Opens a project in this window; `file` is shown in it instead of the first change. */
+async function activate(folder: string, file: string | null = null) {
   const previous = workspace.root;
   let next;
   try {
@@ -291,10 +314,19 @@ async function activate(folder: string) {
   rememberProject(next);
   if (next.warning) showError(next.warning);
   await refresh();
+  if (file) await openFromQuickOpen(file);
   const first = Object.keys(workspace.snapshot.changes)[0];
   if (workspace.scope === "changes" && first && !doc.path)
     await doc.select(first);
   void autoFetch.maybe();
+}
+
+/** A file or folder from the Finder: its project opens here, unless this one has it open. */
+async function openRequested({ root, file }: OpenRequest) {
+  if (root !== workspace.root) {
+    if (operations.busy || !(await doc.canLeave())) return;
+    await activate(root, file);
+  } else if (file) await openFromQuickOpen(file);
 }
 
 let choosing = false;
@@ -404,6 +436,7 @@ el<HTMLSelectElement>("encoding").onchange = (event) => {
 button("diff-mode").onclick = () => doc.show("diff");
 button("edit-mode").onclick = () => doc.show("edit");
 button("preview-mode").onclick = () => doc.showPreview();
+button("open-external").onclick = () => run(openExternally);
 
 el("tree").onkeydown = (event) =>
   view.fileTree.navigate(event, (path) => {
@@ -420,6 +453,35 @@ window.addEventListener("keydown", (e) => {
   ) {
     e.preventDefault();
     projectActions.newWindow();
+    return;
+  }
+  if (
+    e.key.toLowerCase() === "a" &&
+    e.shiftKey &&
+    !e.altKey &&
+    (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
+    !settingsDialog.open &&
+    !quickOpen.open
+  ) {
+    e.preventDefault();
+    run(openExternally);
+    return;
+  }
+  // ⌥F5 and ⇧⌥F5 also work from the file tree: they go to the open file's changes.
+  if (
+    e.key === "F5" &&
+    e.altKey &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.defaultPrevented &&
+    !typingInField(e.target) &&
+    doc.editor &&
+    !doc.preview &&
+    workspace.scope !== "history"
+  ) {
+    e.preventDefault();
+    doc.editor.focus();
+    doc.editor.goToChange(e.shiftKey ? -1 : 1);
     return;
   }
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
@@ -495,6 +557,7 @@ onPreferencesChange((next, previous) => {
   if (next.wrap !== previous.wrap || next.tabSize !== previous.tabSize)
     editorSettingsChanged();
   if (next.changesView !== previous.changesView) view.tree();
+  if (next.externalEditor !== previous.externalEditor) view.status();
   if (
     next.wrap !== previous.wrap ||
     next.tabSize !== previous.tabSize ||
@@ -519,6 +582,13 @@ async function start() {
   // Events for this window only: each window has its own project.
   const current = getCurrentWebviewWindow();
   await current.listen("open-settings", () => run(() => assistant.configure()));
+  // After the project this window starts on, so that the two don't open at once.
+  await current.listen<OpenRequest>("open-file", (e) =>
+    run(async () => {
+      await starting.catch(() => {});
+      await openRequested(e.payload);
+    }),
+  );
   await current.listen("check-updates", () => {
     settingsDialog.show("about");
     updates.check();
@@ -548,11 +618,12 @@ async function start() {
     queueRefresh();
     void autoFetch.maybe();
   });
+  void editors.load();
   // Updates are a convenience: when they cannot start, the app works on without them.
   updates.start().catch(() => {});
   renderWelcomeRecent(projectActions);
   // The main window reopens the last project; other windows open theirs, or start empty.
-  if (role.open) await activate(role.open);
+  if (role.open) await activate(role.open, role.file);
   else if (role.main) {
     const previous = localStorage.getItem(PROJECT_KEY);
     if (!previous) return;
@@ -566,4 +637,5 @@ async function start() {
 }
 
 view.tree();
-run(start);
+const starting = start();
+starting.catch(showError);

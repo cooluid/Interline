@@ -16,6 +16,69 @@
   "bundle": {
     "macOS": {
       "signingIdentity": "-"
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": ["txt", "json"],
+        "contentTypes": ["public.text"],
+        "name": "Text",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "text",
+          "md",
+          "markdown",
+          "mdx",
+          "js",
+          "mjs",
+          "cjs",
+          "jsx",
+          "ts",
+          "tsx",
+          "cts",
+          "jsonc",
+          "json5",
+          "css",
+          "scss",
+          "sass",
+          "less",
+          "vue",
+          "svelte",
+          "yaml",
+          "yml",
+          "toml",
+          "ini",
+          "cfg",
+          "conf",
+          "env",
+          "properties",
+          "lock",
+          "py",
+          "rb",
+          "go",
+          "rs",
+          "java",
+          "kt",
+          "c",
+          "h",
+          "cpp",
+          "hpp",
+          "cs",
+          "php",
+          "lua",
+          "sql",
+          "sh",
+          "bash",
+          "zsh",
+          "diff",
+          "patch"
+        ],
+        "name": "Source Code",
+        "role": "Editor",
+        "rank": "Alternate"
+      }
+    ]
   }
 }

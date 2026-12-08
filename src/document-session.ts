@@ -200,7 +200,7 @@ export class DocumentSession {
       extensions,
       data.text ?? "",
       mode,
-      data.base ?? "",
+      comparedWith(data),
       () => this.host.status(),
     );
     this.host.status();
@@ -221,7 +221,7 @@ export class DocumentSession {
       return;
     }
     const text = data.text ?? "";
-    const base = data.base ?? "";
+    const base = comparedWith(data);
     if (existenceChanged || text !== this.editor.text)
       this.editor.replaceFromDisk(text, mode, base);
     else this.editor.show(mode, base);
@@ -261,7 +261,7 @@ export class DocumentSession {
       this.conflicted =
         data.text !== this.file.text || data.exists !== this.file.exists;
       this.file.base = data.base;
-      this.editor?.show(this.editor.mode, this.file.base ?? "");
+      this.editor?.show(this.editor.mode, comparedWith(this.file));
       this.host.status();
       return;
     }
@@ -376,7 +376,7 @@ export class DocumentSession {
   show(mode: DocumentMode) {
     if (!this.editor || !this.file) return;
     this.preview = false;
-    this.editor.show(mode, this.file.base ?? "");
+    this.editor.show(mode, comparedWith(this.file));
     this.editor.focus();
     this.host.status();
   }
@@ -400,6 +400,14 @@ export class DocumentSession {
     this.preview = true;
     this.host.status();
   }
+}
+
+/**
+ * The committed text the editor compares with. None without a committed copy, or when Git LFS
+ * keeps it elsewhere: the editing view then marks no lines as changed.
+ */
+function comparedWith(file: FileData) {
+  return file.lfs ? null : file.base;
 }
 
 /** The file state of a picture, which is never read as text. */

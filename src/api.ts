@@ -191,6 +191,30 @@ export type Switched =
   | { kind: "done"; kept: string | null }
   | { kind: "blocked"; branch: string; files: string[] };
 
+/** Whether Interline opens text and code files from the Finder by default. */
+export interface DefaultAppStatus {
+  /** The app opens files from the file manager on this system (macOS). */
+  supported: boolean;
+  /** This copy can become the default: an installed app, not a development build. */
+  available: boolean;
+  extensions: string[];
+  /** The extensions that open in Interline now. */
+  defaults: string[];
+  /** Some had other apps before, which can be given back. */
+  restorable: boolean;
+}
+/** A project to show, and maybe a file in it by its path there: what the Finder opened. */
+export interface OpenRequest {
+  root: string;
+  file: string | null;
+}
+
+/** A code editor installed on this machine, that files can be opened in. */
+export interface EditorChoice {
+  id: string;
+  name: string;
+}
+
 export interface ModelSettings {
   provider: "deepSeek" | "custom";
   baseUrl: string;
@@ -207,9 +231,14 @@ export const api = {
   /** Resolves to null when another window has the project open: it comes to the front. */
   openProject: (path: string) =>
     invoke<Project | null>("open_project", { path }),
-  /** What this window opens first: `open`, or for the main window the last project. */
+  /**
+   * What this window opens first: `open`, showing `file` in it, or for the main window the
+   * last project.
+   */
   windowStart: () =>
-    invoke<{ main: boolean; open: string | null }>("window_start"),
+    invoke<{ main: boolean; open: string | null; file: string | null }>(
+      "window_start",
+    ),
   /** Opens another window, empty or on a project; an open project's window comes forward. */
   newWindow: (path: string | null) => invoke<void>("new_window", { path }),
   readChanges: (root: string) => invoke<Snapshot>("read_changes", { root }),
@@ -252,6 +281,21 @@ export const api = {
     invoke<Images>("read_commit_images", { root, file }),
   /** Opens a web or mail address in the system's browser or mail app. */
   openLink: (url: string) => invoke<void>("open_link", { url }),
+  defaultAppStatus: () => invoke<DefaultAppStatus>("default_app_status"),
+  /** Makes Interline the default app for text and code files in the Finder. */
+  makeDefaultApp: () => invoke<DefaultAppStatus>("make_default_app"),
+  /** Gives those files back to the apps that opened them before. */
+  restoreDefaultApps: () => invoke<DefaultAppStatus>("restore_default_apps"),
+  /** The code editors installed here, in the order the default is picked from. */
+  listEditors: () => invoke<EditorChoice[]>("list_editors"),
+  /** Opens a project file in a code editor, at a line and column when given. */
+  openInEditor: (
+    root: string,
+    path: string,
+    editor: string,
+    line: number | null,
+    column: number | null,
+  ) => invoke<void>("open_in_editor", { root, path, editor, line, column }),
   /** Shows a project file in the Finder (Explorer, or its folder elsewhere). */
   revealFile: (root: string, path: string) =>
     invoke<void>("reveal_file", { root, path }),
