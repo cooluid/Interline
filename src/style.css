@@ -349,15 +349,53 @@ aside {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The tabs, and beside them the switch between a list and a tree of the changes. */
 .scope {
   margin: 0 12px 10px;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   container-type: inline-size;
+}
+.scope-tabs {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 2px;
   padding: 3px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--line) 72%, transparent);
+}
+/* The highlight is one column wide and slides under the chosen tab, `--scope` columns in. */
+.scope-tabs::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 10px) / 3);
+  border-radius: 5px;
+  background: var(--bg);
+  box-shadow: 0 1px 3px #20241c14;
+  transform: translateX(calc(var(--scope, 0) * (100% + 2px)));
+  transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+.scope-tabs button {
+  transition: color 0.22s;
+}
+.scope-tabs.instant::before,
+.scope-tabs.instant button {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .scope-tabs::before,
+  .scope-tabs button {
+    transition: none;
+  }
 }
 .scope button {
   font-size: 12px;
@@ -371,7 +409,15 @@ aside {
   height: 14px;
 }
 .scope .scope-view {
+  flex: none;
   width: 28px;
+}
+.scope .scope-view:hover {
+  background: var(--rail);
+}
+/* Away from the changes the switch keeps its room, so the tabs never shift. */
+.scope .scope-view.unused {
+  visibility: hidden;
 }
 .scope button:not(.scope-view) {
   padding: 0 7px;
@@ -384,9 +430,7 @@ aside {
   }
 }
 .scope .active {
-  background: var(--bg);
   color: var(--ink);
-  box-shadow: 0 1px 3px #20241c14;
 }
 .scope button:disabled:not(.active) {
   opacity: 0.55;

@@ -77,3 +77,40 @@ test("提交说明空着时只占一行，聚焦或写了字才展开", async ({
   await page.locator("#select-all").focus();
   await expect.poll(height).toBeLessThan(40);
 });
+
+test("切换改动、全部文件和历史时，三个标签不动，高亮滑到选中的标签下", async ({
+  page,
+}) => {
+  await openFixture(page);
+  const tabs = ["#changes", "#files", "#history"];
+  const boxes = () =>
+    Promise.all(
+      tabs.map(async (tab) => {
+        const box = (await page.locator(tab).boundingBox())!;
+        return [box.x, box.width].map(Math.round);
+      }),
+    );
+  // Where the highlight, the tabs' ::before, starts.
+  const highlight = () =>
+    page.evaluate(() => {
+      const tabs = document.getElementById("scope-tabs")!;
+      const style = getComputedStyle(tabs, "::before");
+      const moved = new DOMMatrix(style.transform).m41;
+      return Math.round(
+        tabs.getBoundingClientRect().left + parseFloat(style.left) + moved,
+      );
+    });
+  await expect(page.locator("#changes-view")).toBeVisible();
+  const inChanges = await boxes();
+  expect(await highlight()).toBe(inChanges[0][0]);
+  for (const [index, tab] of [
+    [1, "#files"],
+    [2, "#history"],
+    [0, "#changes"],
+  ] as const) {
+    await page.locator(tab).click();
+    await expect(page.locator(tab)).toHaveClass(/active/);
+    expect(await boxes()).toEqual(inChanges);
+    await expect.poll(highlight).toBe(inChanges[index][0]);
+  }
+});

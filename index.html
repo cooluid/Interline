@@ -126,23 +126,27 @@
             aria-label="项目"
             hidden
           ></div>
-          <div
-            class="scope"
-            role="group"
-            data-i18n-label="scope.label"
-            aria-label="文件范围"
-          >
-            <button id="changes" class="active">
-              <i data-icon="diff"></i
-              ><span data-i18n="scope.changes">改动</span>
-              <span id="total">0</span></button
-            ><button id="files">
-              <i data-icon="tree"></i
-              ><span data-i18n="scope.files">全部文件</span></button
-            ><button id="history">
-              <i data-icon="history"></i
-              ><span data-i18n="scope.history">历史</span></button
-            ><button id="changes-view" class="scope-view" type="button" hidden>
+          <div class="scope">
+            <div
+              id="scope-tabs"
+              class="scope-tabs"
+              role="group"
+              data-i18n-label="scope.label"
+              aria-label="文件范围"
+            >
+              <button id="changes" class="active">
+                <i data-icon="diff"></i
+                ><span data-i18n="scope.changes">改动</span>
+                <span id="total">0</span></button
+              ><button id="files">
+                <i data-icon="tree"></i
+                ><span data-i18n="scope.files">全部文件</span></button
+              ><button id="history">
+                <i data-icon="history"></i
+                ><span data-i18n="scope.history">历史</span>
+              </button>
+            </div>
+            <button id="changes-view" class="scope-view" type="button" hidden>
               <i data-icon="tree"></i>
             </button>
           </div>

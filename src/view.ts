@@ -436,6 +436,14 @@ export class View {
     el("changes").classList.toggle("active", scope === "changes");
     el("files").classList.toggle("active", scope === "files");
     el("history").classList.toggle("active", scope === "history");
+    const tabs = el("scope-tabs");
+    const column = String(["changes", "files", "history"].indexOf(scope));
+    if (tabs.style.getPropertyValue("--scope") !== column) {
+      // The highlight slides between the tabs of one project, not when a project opens.
+      tabs.classList.toggle("instant", tabs.dataset.project !== project?.root);
+      tabs.style.setProperty("--scope", column);
+    }
+    tabs.dataset.project = project?.root ?? "";
     button("changes").disabled = !project?.git;
     button("files").disabled = !project;
     button("history").disabled = !project?.git;
@@ -443,7 +451,8 @@ export class View {
     el("commit-list").hidden = scope !== "history";
     const listView = preferences().changesView === "list";
     const viewToggle = button("changes-view");
-    viewToggle.hidden = scope !== "changes" || !project?.git;
+    viewToggle.hidden = !project?.git;
+    viewToggle.classList.toggle("unused", scope !== "changes");
     // Like VS Code, the button shows the view it switches to.
     viewToggle.replaceChildren(icon(listView ? "tree" : "list"));
     label(
