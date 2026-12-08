@@ -18,6 +18,7 @@ import { canFetch } from "./auto-fetch";
 import { relativeTime } from "./time";
 import { CommitList } from "./commit-list";
 import { HistoryView } from "./history-view";
+import { ScopeTabs } from "./scope-tabs";
 import type { History } from "./history";
 import type { Workspace } from "./workspace";
 
@@ -188,6 +189,7 @@ export class View {
   readonly markdownView: MarkdownView;
   readonly commitList: CommitList;
   readonly historyView: HistoryView;
+  readonly scopeTabs = new ScopeTabs();
   private previewKind?: string;
 
   constructor(
@@ -436,14 +438,7 @@ export class View {
     el("changes").classList.toggle("active", scope === "changes");
     el("files").classList.toggle("active", scope === "files");
     el("history").classList.toggle("active", scope === "history");
-    const tabs = el("scope-tabs");
-    const column = String(["changes", "files", "history"].indexOf(scope));
-    if (tabs.style.getPropertyValue("--scope") !== column) {
-      // The highlight slides between the tabs of one project, not when a project opens.
-      tabs.classList.toggle("instant", tabs.dataset.project !== project?.root);
-      tabs.style.setProperty("--scope", column);
-    }
-    tabs.dataset.project = project?.root ?? "";
+    this.scopeTabs.show(el(scope), project?.root);
     button("changes").disabled = !project?.git;
     button("files").disabled = !project;
     button("history").disabled = !project?.git;

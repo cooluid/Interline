@@ -155,3 +155,69 @@ test("标题栏放不下完整的名字时只留标志，不显示半个词", as
   await width(300);
   expect(await parts()).toEqual(wide);
 });
+
+test("侧栏窄或改动多时，标签先去掉图标、再去掉文字，不会叠在一起", async ({
+  page,
+}) => {
+  await openFixture(page);
+  const tabs = page.locator("#scope-tabs");
+  // Where the tabs and the highlight are, and whether any tab is cut or overlaps the next.
+  const layout = () =>
+    tabs.evaluate((tabs) => {
+      const buttons = [...tabs.querySelectorAll("button")];
+      const boxes = buttons.map((b) => b.getBoundingClientRect());
+      const style = getComputedStyle(tabs, "::before");
+      return {
+        fit: tabs.dataset.fit,
+        clean: buttons.every(
+          (b, i) =>
+            b.scrollWidth <= b.clientWidth + 1 &&
+            (i === 0 || boxes[i].left >= boxes[i - 1].right - 0.5),
+        ),
+        highlight: Math.round(
+          tabs.getBoundingClientRect().left +
+            new DOMMatrix(style.transform).m41,
+        ),
+        active: Math.round(
+          boxes[buttons.findIndex((b) => b.classList.contains("active"))].left,
+        ),
+      };
+    });
+  // A count that the fixture never reaches; the width that follows fits the tabs again.
+  await page.evaluate(
+    () => (document.getElementById("total")!.textContent = "1763"),
+  );
+  const order = ["full", "words", "icons"];
+  let last = 0;
+  for (const px of [560, 400, 320, 280, 240, 200]) {
+    await page.evaluate(
+      (px) =>
+        document.documentElement.style.setProperty(
+          "--sidebar-width",
+          px + "px",
+        ),
+      px,
+    );
+    await expect.poll(async () => (await layout()).clean).toBe(true);
+    const now = await layout();
+    expect(order.indexOf(now.fit!)).toBeGreaterThanOrEqual(last);
+    last = order.indexOf(now.fit!);
+    await expect.poll(async () => (await layout()).highlight).toBe(now.active);
+  }
+  expect((await layout()).fit).toBe("icons");
+  // Out of sight, the words still name the tabs and show on hover.
+  const files = page.getByRole("button", { name: "全部文件" });
+  await expect(files).toHaveAttribute("title", "全部文件");
+  await files.click();
+  await expect
+    .poll(async () => {
+      const now = await layout();
+      return now.highlight === now.active;
+    })
+    .toBe(true);
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty("--sidebar-width", "560px"),
+  );
+  await expect.poll(async () => (await layout()).fit).toBe("full");
+  await expect(files).not.toHaveAttribute("title");
+});
