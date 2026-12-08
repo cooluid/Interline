@@ -182,9 +182,18 @@ svg {
   display: flex;
   gap: 2px;
 }
+/* The name shows whole or not at all: without room beside the mark it wraps onto a second
+   line, which the one-line-high brand hides. */
 .brand {
   min-width: 0;
+  height: 1em;
+  flex-wrap: wrap;
   overflow: hidden;
+}
+.brand-lines {
+  flex: none;
+  height: 1em;
+  justify-content: center;
 }
 /* Hidden sidebar: the title bar keeps room for the window buttons and its own buttons. */
 :root[data-sidebar="hidden"] #topbar {

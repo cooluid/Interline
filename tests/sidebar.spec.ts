@@ -114,3 +114,44 @@ test("切换改动、全部文件和历史时，三个标签不动，高亮滑�
     await expect.poll(highlight).toBe(inChanges[index][0]);
   }
 });
+
+test("标题栏放不下完整的名字时只留标志，不显示半个词", async ({ page }) => {
+  await openFixture(page);
+  await page.evaluate(() => document.body.classList.add("mac"));
+  const brand = page.locator(".brand");
+  // Where the name and the mark are, as far as they show inside the brand.
+  const parts = () =>
+    brand.evaluate((brand) => {
+      const shown = brand.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(brand.lastChild!);
+      const name = range.getBoundingClientRect();
+      const mark = brand.querySelector(".brand-lines")!.getBoundingClientRect();
+      // A text range is taller than its line, so only its top tells which line it is on.
+      return {
+        whole: name.top < shown.bottom && name.right <= shown.right + 0.5,
+        hidden: name.top >= shown.bottom,
+        mark: Math.round(mark.top + mark.height / 2),
+      };
+    });
+  const width = (px: number) =>
+    page.evaluate(
+      (px) =>
+        document.documentElement.style.setProperty(
+          "--sidebar-width",
+          px + "px",
+        ),
+      px,
+    );
+  await width(300);
+  const wide = await parts();
+  expect(wide).toMatchObject({ whole: true, hidden: false });
+  await width(225);
+  expect(await parts()).toEqual({
+    whole: false,
+    hidden: true,
+    mark: wide.mark,
+  });
+  await width(300);
+  expect(await parts()).toEqual(wide);
+});
