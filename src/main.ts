@@ -438,6 +438,28 @@ button("edit-mode").onclick = () => doc.show("edit");
 button("preview-mode").onclick = () => doc.showPreview();
 button("open-external").onclick = () => run(openExternally);
 
+// ⇧⌘A (Ctrl+Shift+A) opens the file in the external editor. Taken before the editor sees
+// it: on Windows and Linux, CodeMirror would select everything first (Ctrl+A), moving the
+// cursor whose line the external editor is to show.
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (
+      e.key.toLowerCase() === "a" &&
+      e.shiftKey &&
+      !e.altKey &&
+      (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
+      !settingsDialog.open &&
+      !quickOpen.open
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      run(openExternally);
+    }
+  },
+  true,
+);
+
 el("tree").onkeydown = (event) =>
   view.fileTree.navigate(event, (path) => {
     if (!doc.dirty) run(() => doc.select(path));
@@ -453,18 +475,6 @@ window.addEventListener("keydown", (e) => {
   ) {
     e.preventDefault();
     projectActions.newWindow();
-    return;
-  }
-  if (
-    e.key.toLowerCase() === "a" &&
-    e.shiftKey &&
-    !e.altKey &&
-    (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
-    !settingsDialog.open &&
-    !quickOpen.open
-  ) {
-    e.preventDefault();
-    run(openExternally);
     return;
   }
   // ⌥F5 and ⇧⌥F5 also work from the file tree: they go to the open file's changes.
