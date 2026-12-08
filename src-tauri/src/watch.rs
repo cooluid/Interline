@@ -289,9 +289,18 @@ fn handle(event: notify::Result<Event>, state: &Weak<Mutex<State>>, root: &Path)
     if event.need_rescan() {
         return Relevance::Always;
     }
+    // Windows also reports a folder as modified when an entry is added to it or removed from
+    // it. The entry has an event of its own, and the folder may hold tracked files although
+    // the entry is ignored, so such an event would refresh the view for nothing.
+    let content_changed =
+        matches!(event.kind, EventKind::Modify(kind) if !matches!(kind, ModifyKind::Name(_)));
     let mut paths = Vec::new();
-    for relative in event.paths.iter().filter_map(|p| p.strip_prefix(root).ok()) {
-        if !relevant(relative) {
+    for (path, relative) in event
+        .paths
+        .iter()
+        .filter_map(|p| Some((p, p.strip_prefix(root).ok()?)))
+    {
+        if !relevant(relative) || (content_changed && path.is_dir()) {
             continue;
         }
         if relative.starts_with(".git") || relative.as_os_str().is_empty() {
@@ -420,7 +429,7 @@ mod tests {
 
     fn project() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = crate::workspace::real_path(dir.path());
         for sub in [
             "src/ui",
             "node_modules/pkg",
@@ -516,7 +525,7 @@ mod tests {
     #[test]
     fn skips_changes_git_ignores_but_not_to_tracked_files() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = crate::workspace::real_path(dir.path());
         let git = |args: &[&str]| {
             let out = crate::workspace::command(&root)
                 .unwrap()

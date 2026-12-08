@@ -45,7 +45,14 @@ test("改动的非文本文件显示类型、前后大小，可以在访达中�
   await expect(page.locator("#encoding-picker")).toBeHidden();
   await expect(page.locator("#discard")).toBeVisible();
 
-  await info(page).getByRole("button", { name: "在访达中显示" }).click();
+  // Named as the system's file manager is: the Finder, Explorer, or the folder elsewhere.
+  const platform = await page.evaluate(() => navigator.platform);
+  const reveal = platform.includes("Mac")
+    ? "在访达中显示"
+    : platform.includes("Win")
+      ? "在资源管理器中显示"
+      : "打开所在文件夹";
+  await info(page).getByRole("button", { name: reveal }).click();
   await expect
     .poll(() => page.evaluate(() => window.fixture.lastCall("reveal_file")))
     .toEqual({ root: "/interline-test", path: "docs/guide.pdf" });

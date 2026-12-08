@@ -318,6 +318,18 @@ pub fn locate(path: &Path) -> Result<(PathBuf, Option<String>), String> {
     Ok((root, file))
 }
 
+/// A temporary folder's real path for tests, as `fs::canonicalize` gives it but without the
+/// `\\?\` prefix it adds on Windows: Git can't take such a path as an argument (`git init`,
+/// a remote's URL, `git worktree add`).
+#[cfg(test)]
+pub(crate) fn real_path(path: &Path) -> PathBuf {
+    let path = fs::canonicalize(path).unwrap();
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(local) if !local.starts_with("UNC") => PathBuf::from(local),
+        _ => path,
+    }
+}
+
 /// Filter drivers can run during `git status`. Only drivers from the user's own global or
 /// system config (such as Git LFS) are trusted; those defined by the repository are disabled.
 pub(crate) fn untrusted_filters(root: &Path) -> Result<Vec<String>, String> {
@@ -1221,7 +1233,7 @@ mod tests {
     #[test]
     fn a_file_from_the_finder_opens_its_repository_or_its_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         let repo = root.join("repo");
         fs::create_dir_all(repo.join("src/deep")).unwrap();
         assert!(checked_git(&repo, &["init", "-q"]).is_ok());
@@ -1245,7 +1257,7 @@ mod tests {
     #[test]
     fn lists_tracked_files_and_leaves_untracked_ones_to_the_changes() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         let run = |at: &Path, args: &[&str]| assert!(checked_git(at, args).is_ok(), "{args:?}");
         run(&root, &["init", "-q"]);
         fs::write(root.join("tracked.txt"), "t\n").unwrap();
@@ -1267,7 +1279,7 @@ mod tests {
     #[test]
     fn lists_hidden_files_in_plain_folders() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         for (name, text) in [
             (".env", "SECRET=1\n"),
             (".gitignore", "build/\n*.log\n"),
@@ -1302,7 +1314,7 @@ mod tests {
     #[test]
     fn stops_listing_large_plain_folders() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         for index in 0..5 {
             fs::write(root.join(format!("{index}.txt")), "x").unwrap();
         }
@@ -1323,7 +1335,7 @@ mod tests {
     #[test]
     fn rejects_paths_outside_the_project() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         for path in [
             "",
             "../x",
@@ -1343,14 +1355,14 @@ mod tests {
     fn rejects_symbolic_links() {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         std::os::unix::fs::symlink(outside.path(), root.join("link")).unwrap();
         assert!(local_path(&root, "link/secret.txt").is_err());
     }
 
     fn temp_root() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         (dir, root)
     }
 
@@ -1465,13 +1477,17 @@ mod tests {
     #[test]
     fn reads_committed_copies_with_one_process() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "{args:?}");
         run(&["init", "-q"]);
         fs::write(root.join("note.txt"), "before\n").unwrap();
         fs::create_dir(root.join("folder")).unwrap();
         fs::write(root.join("folder/inside.txt"), "x\n").unwrap();
-        fs::write(root.join("line\nbreak.txt"), "odd name\n").unwrap();
+        // A name that a line-based protocol would split; Windows has no such names.
+        let odd = cfg!(unix);
+        if odd {
+            fs::write(root.join("line\nbreak.txt"), "odd name\n").unwrap();
+        }
         let big = fs::File::create(root.join("big.log")).unwrap();
         big.set_len(MAX_TEXT_BYTES + 1).unwrap();
         run(&["add", "-A"]);
@@ -1494,10 +1510,12 @@ mod tests {
             bytes(read_head(&root, "note.txt", MAX_TEXT_BYTES).unwrap()),
             "before\n"
         );
-        assert_eq!(
-            bytes(read_head(&root, "line\nbreak.txt", MAX_TEXT_BYTES).unwrap()),
-            "odd name\n"
-        );
+        if odd {
+            assert_eq!(
+                bytes(read_head(&root, "line\nbreak.txt", MAX_TEXT_BYTES).unwrap()),
+                "odd name\n"
+            );
+        }
         assert!(matches!(
             read_head(&root, "big.log", MAX_TEXT_BYTES).unwrap(),
             Contents::TooLarge(size) if size == MAX_TEXT_BYTES + 1
@@ -1523,7 +1541,7 @@ mod tests {
                 .unwrap()
         };
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "{args:?}");
         run(&["init", "-q"]);
         fs::write(root.join("logo.png"), [0x89, b'P', b'N', b'G', 1]).unwrap();
@@ -1579,7 +1597,7 @@ mod tests {
     #[test]
     fn reveals_only_files_inside_the_project() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         // Only refusals are tested: a file that exists would open a Finder window.
         assert!(reveal(&root, "../outside.bin").is_err());
         assert!(reveal(&root, ".git/config").is_err());
@@ -1589,7 +1607,7 @@ mod tests {
     #[test]
     fn reports_sizes_of_binary_files_and_their_committed_copies() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "{args:?}");
         run(&["init", "-q"]);
         fs::write(root.join("data.bin"), [0u8, 1, 2, 3]).unwrap();
@@ -1627,7 +1645,7 @@ mod tests {
     #[test]
     fn skips_documents_whose_copies_have_not_changed() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "{args:?}");
         let commit = || {
             run(&["add", "-A"]);
@@ -1674,7 +1692,7 @@ mod tests {
     #[test]
     fn shows_files_kept_by_git_lfs_from_its_local_store() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "{args:?}");
         run(&["init", "-q"]);
         // As LFS commits it: a pointer in place of the content, which goes to its store.
@@ -1726,7 +1744,7 @@ mod tests {
     #[test]
     fn reads_text_and_reports_missing_files() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         fs::write(root.join("a.txt"), "hello\r\n").unwrap();
         let doc = document(&root, "a.txt", None, None, None).unwrap();
         assert_eq!(doc.text.as_deref(), Some("hello\r\n"));
@@ -1738,7 +1756,7 @@ mod tests {
     #[test]
     fn skips_files_over_the_size_limit() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         let file = fs::File::create(root.join("huge.log")).unwrap();
         file.set_len(MAX_TEXT_BYTES + 1).unwrap();
         let doc = document(&root, "huge.log", None, None, None).unwrap();
@@ -1749,7 +1767,7 @@ mod tests {
     #[test]
     fn saves_only_when_disk_matches() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         let file = root.join("a.txt");
         fs::write(&file, "one").unwrap();
         save(&root, "a.txt", "one", "two", &utf8(), None).unwrap();
@@ -1763,7 +1781,7 @@ mod tests {
     fn save_keeps_permissions() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         let file = root.join("run.sh");
         fs::write(&file, "#!/bin/sh\n").unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1818,7 +1836,7 @@ mod tests {
     fn hostile_repository() -> (tempfile::TempDir, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = real_path(dir.path());
         let run = |args: &[&str]| assert!(checked_git(&root, args).is_ok(), "git {args:?}");
         run(&["init", "-q"]);
         fs::write(root.join("a.txt"), "one\n").unwrap();

@@ -1275,6 +1275,8 @@ mod tests {
             ("user.email", "test@example.invalid"),
             ("commit.gpgsign", "false"),
             ("core.hooksPath", ".git/hooks"),
+            // Git for Windows turns line ends into CRLF on checkout by default.
+            ("core.autocrlf", "false"),
         ] {
             git(dir, &["config", key, value]);
         }
@@ -1287,7 +1289,7 @@ mod tests {
 
     fn temp() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let path = fs::canonicalize(dir.path()).unwrap();
+        let path = workspace::real_path(dir.path());
         (dir, path)
     }
 

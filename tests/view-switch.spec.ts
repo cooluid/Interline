@@ -76,11 +76,16 @@ test("切换视图时正文对齐，并保留选区、阅读位置和撤销历�
 
 test("短文件和四位数行号文件的正文左右边界一致", async ({ page }) => {
   const scroller = page.locator(".cm-scroller");
+  // After CodeMirror's next layout pass, which widens the line numbers for longer files.
   const bounds = () =>
-    scroller.evaluate((el) => ({
-      left: el.querySelector(".cm-content")!.getBoundingClientRect().left,
-      width: el.clientWidth,
-    }));
+    scroller.evaluate(async (el) => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      return {
+        left: el.querySelector(".cm-content")!.getBoundingClientRect().left,
+        width: el.clientWidth,
+      };
+    });
   async function openChanged(name: string) {
     await page.locator('[data-path="' + name + '"]').click();
     await expect(page.locator("#filename")).toHaveText(name);
@@ -93,7 +98,7 @@ test("短文件和四位数行号文件的正文左右边界一致", async ({ pa
   await openChanged("short.txt");
   const short = await bounds();
   await openChanged("large.txt");
-  expect(await bounds()).toEqual(short);
+  await expect.poll(bounds).toEqual(short);
   await page.locator("#edit-mode").click();
   for (const line of [985, 1010]) {
     await scroller.evaluate(async (el, target) => {
@@ -106,12 +111,12 @@ test("短文件和四位数行号文件的正文左右边界一致", async ({ pa
     await expect(
       page.locator(".cm-lineNumbers").getByText(String(line), { exact: true }),
     ).toBeInViewport();
-    expect(await bounds()).toEqual(short);
+    await expect.poll(bounds).toEqual(short);
   }
   await page.locator("#diff-mode").click();
-  expect(await bounds()).toEqual(short);
+  await expect.poll(bounds).toEqual(short);
   await openChanged("short.txt");
-  expect(await bounds()).toEqual(short);
+  await expect.poll(bounds).toEqual(short);
 });
 
 test("切到全部文件立即切换，旧列表先显示，新列表读到后再更新", async ({

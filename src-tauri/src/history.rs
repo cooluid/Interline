@@ -364,7 +364,7 @@ mod tests {
     #[test]
     fn reads_the_history_in_pages_with_files_and_versions() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = crate::workspace::real_path(dir.path());
         run(&root, &["init", "-q", "-b", "main"]);
         assert_eq!(
             log(&root, 0, 10).unwrap(),
@@ -479,7 +479,7 @@ mod tests {
     #[test]
     fn marks_commits_on_no_remote_yet() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = crate::workspace::real_path(dir.path());
         let remote = root.join("remote.git");
         let work = root.join("work");
         run(
