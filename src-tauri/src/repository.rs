@@ -679,8 +679,26 @@ fn sync_index(repo: &Repo, paths: &[String]) -> Result<(), String> {
     }
 }
 
+/// The most diff text sent to the model. A longer diff is shortened to fit, by `condense`.
+const PATCH_LIMIT: usize = 96 * 1024;
+/// The most diff text read from Git; past it the rest is left out.
+const PATCH_READ_LIMIT: usize = 8 * 1024 * 1024;
+/// Options shared by the diff and the line counts sent to the model. Paths stay readable
+/// rather than escaped, whatever the user's own `core.quotePath`.
+const MODEL_DIFF: [&str; 10] = [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--cached",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--no-relative",
+    "--find-renames",
+    "--submodule=short",
+];
+
 pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String> {
-    const LIMIT: usize = 96 * 1024;
     let prepared = SelectedIndex::prepare(repo, selected, true)?;
     let index = prepared.scratch.path().join("index");
     let env: Env = &[("GIT_INDEX_FILE", index.as_os_str())];
@@ -713,20 +731,9 @@ pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String
     }
     let unreadable = io_error(tr!("无法读取所选差异", "Couldn't read the selected diff"));
     let mut child = workspace::command(repo.root)?
-        .env("GIT_INDEX_FILE", index)
-        .args([
-            "diff",
-            "--cached",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--no-relative",
-            "--find-renames",
-            "--submodule=short",
-            "--unified=2",
-            &prepared.base,
-            "--",
-        ])
+        .env("GIT_INDEX_FILE", &index)
+        .args(MODEL_DIFF)
+        .args(["--unified=2", &prepared.base, "--"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -737,21 +744,15 @@ pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String
         .stdout
         .take()
         .unwrap()
-        .take((LIMIT + 1) as u64)
+        .take((PATCH_READ_LIMIT + 1) as u64)
         .read_to_end(&mut bytes);
-    if result.is_err() || bytes.len() > LIMIT {
+    let cut = bytes.len() > PATCH_READ_LIMIT;
+    if result.is_err() || cut {
         let _ = child.kill();
     }
     let status = child.wait().map_err(&unreadable)?;
     result.map_err(&unreadable)?;
-    if bytes.len() > LIMIT {
-        return Err(tr!(
-            "所选差异超过 96 KiB，请减少勾选文件或手写提交说明。",
-            "The selected diff is larger than 96 KiB. Select fewer files or write the commit message yourself."
-        )
-        .into());
-    }
-    if !status.success() {
+    if !cut && !status.success() {
         return Err(tr!(
             "无法读取所选文件的差异",
             "Couldn't read the diff of the selected files"
@@ -765,7 +766,159 @@ pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String
         )
         .into());
     }
+    if bytes.len() > PATCH_LIMIT {
+        if cut {
+            // Leave out the line the limit fell in.
+            let end = bytes[..PATCH_READ_LIMIT]
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .map_or(0, |at| at + 1);
+            bytes.truncate(end);
+        }
+        let counts = repo.check(
+            tr!("统计所选改动", "Counting the selected changes"),
+            &[&MODEL_DIFF[..], &["--numstat", &prepared.base, "--"]].concat(),
+            None,
+            env,
+        )?;
+        bytes = condense(&counts, &bytes, PATCH_LIMIT);
+    }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Fits a diff longer than `limit` into it. First comes every changed file with the lines it
+/// adds and removes, from `git diff --numstat`, so the model sees the whole change. Then
+/// each file's diff: shorter ones whole, longer ones cut to an equal share of what is left,
+/// so one large file (a lock file, say) cannot crowd out the rest. When there are too many
+/// files for each to get a useful share, the diffs of the largest are left out; the list
+/// still has them.
+fn condense(numstat: &[u8], patch: &[u8], limit: usize) -> Vec<u8> {
+    /// Room for the note that ends a shortened file, or the whole diff.
+    const NOTE: usize = 160;
+    /// The least a shortened file is given: its header and a few lines.
+    const LEAST: usize = 1024;
+    let lines = |text: &[u8]| {
+        text.split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .count()
+    };
+
+    let (mut files, mut added, mut removed) = (0usize, 0u64, 0u64);
+    let mut listing = Vec::new();
+    let mut unlisted = 0;
+    for line in numstat.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        files += 1;
+        let mut fields = line.splitn(3, |b| *b == b'\t');
+        let count = |field: Option<&[u8]>| std::str::from_utf8(field?).ok()?.parse::<u64>().ok();
+        let (plus, minus) = (count(fields.next()), count(fields.next()));
+        let path = String::from_utf8_lossy(fields.next().unwrap_or_default());
+        let entry = match (plus, minus) {
+            (Some(plus), Some(minus)) => {
+                added += plus;
+                removed += minus;
+                format!("+{plus} -{minus}\t{path}\n")
+            }
+            _ => format!("{}\t{path}\n", tr!("二进制", "binary")),
+        };
+        if unlisted == 0 && listing.len() + entry.len() <= limit / 4 {
+            listing.extend_from_slice(entry.as_bytes());
+        } else {
+            unlisted += 1;
+        }
+    }
+    let mut out = tr!(
+        format!("差异过长，以下已截短。所选改动共 {files} 个文件，+{added} -{removed} 行：\n"),
+        format!("The diff is too long and is shortened below. The selected changes touch {files} files, +{added} -{removed} lines:\n")
+    )
+    .into_bytes();
+    out.extend_from_slice(&listing);
+    if unlisted > 0 {
+        out.extend_from_slice(
+            tr!(
+                format!("……另有 {unlisted} 个文件\n"),
+                format!("... and {unlisted} more files\n")
+            )
+            .as_bytes(),
+        );
+    }
+    out.push(b'\n');
+
+    // One section per file, each starting at its `diff --git` line.
+    let mut starts = Vec::new();
+    let mut at = 0;
+    for line in patch.split_inclusive(|b| *b == b'\n') {
+        if at == 0 || line.starts_with(b"diff --git ") {
+            starts.push(at);
+        }
+        at += line.len();
+    }
+    starts.push(patch.len());
+    let sections: Vec<&[u8]> = starts.windows(2).map(|w| &patch[w[0]..w[1]]).collect();
+
+    // As many files as can each get the least, smallest first, so breadth wins over depth.
+    // Then, smallest first again, each takes what it needs up to an equal share of what is
+    // left, which never falls below the least.
+    let budget = limit.saturating_sub(out.len() + NOTE);
+    let mut order: Vec<usize> = (0..sections.len()).collect();
+    order.sort_by_key(|&i| sections[i].len());
+    let mut need = 0;
+    let room = order
+        .iter()
+        .take_while(|&&i| {
+            need += sections[i].len().min(LEAST);
+            need <= budget
+        })
+        .count();
+    order.truncate(room);
+    let mut share = vec![0; sections.len()];
+    let mut left = budget;
+    for (taken, &i) in order.iter().enumerate() {
+        share[i] = sections[i].len().min(left / (order.len() - taken));
+        left -= share[i];
+    }
+
+    let mut hidden = files.saturating_sub(sections.len());
+    for (section, share) in sections.into_iter().zip(share) {
+        if share == section.len() {
+            out.extend_from_slice(section);
+            continue;
+        }
+        // Keep the header and as many whole lines of the hunks after it as fit; a header
+        // with none of its changes is left out.
+        let (mut kept, mut changes) = (0, 0);
+        let mut in_hunk = false;
+        for line in section.split_inclusive(|b| *b == b'\n') {
+            if kept + line.len() + NOTE > share {
+                break;
+            }
+            kept += line.len();
+            changes += usize::from(in_hunk);
+            in_hunk |= line.starts_with(b"@@");
+        }
+        if changes == 0 {
+            hidden += 1;
+            continue;
+        }
+        out.extend_from_slice(&section[..kept]);
+        let more = lines(&section[kept..]);
+        out.extend_from_slice(
+            tr!(
+                format!("[……此文件另有 {more} 行差异未显示]\n"),
+                format!("[... {more} more lines of this file's diff are not shown]\n")
+            )
+            .as_bytes(),
+        );
+    }
+    if hidden > 0 {
+        out.extend_from_slice(
+            tr!(
+                format!("[……另有 {hidden} 个文件的差异未显示，见开头的文件列表]\n"),
+                format!("[... the diffs of {hidden} more files are not shown; see the list of files at the top]\n")
+            )
+            .as_bytes(),
+        );
+    }
+    out
 }
 
 /// Pushes the current branch to its upstream, or publishes it when it has none.
@@ -1383,19 +1536,73 @@ mod tests {
     }
 
     #[test]
-    fn model_patch_handles_initial_commit_and_refuses_oversize_instead_of_truncating() {
+    fn model_patch_handles_initial_commit_and_shortens_a_long_diff() {
         let (_dir, root) = temp();
         git(&root, &["init", "-q", "-b", "main"]);
         write(&root, "first.txt", "first text\n");
-        let paths = ["first.txt".to_string()];
-        assert!(with_repo(&root, |r| selected_patch(r, &paths))
+        let paths = paths(&["first.txt", "中文.txt", "big.txt"]);
+        assert!(with_repo(&root, |r| selected_patch(r, &paths[..1]))
             .unwrap()
             .contains("+first text"));
-        write(&root, "first.txt", &"more text\n".repeat(15000));
-        assert!(with_repo(&root, |r| selected_patch(r, &paths))
-            .unwrap_err()
-            .contains("96 KiB"));
-        assert_eq!(status(&root), "?? first.txt");
+        write(&root, "中文.txt", "small change\n");
+        write(&root, "big.txt", &"more text\n".repeat(15000));
+        let patch = with_repo(&root, |r| selected_patch(r, &paths)).unwrap();
+        assert!(patch.len() <= PATCH_LIMIT, "{}", patch.len());
+        // Every file is listed with its line counts, by its readable name.
+        for value in [
+            "共 3 个文件，+15002 -0 行",
+            "+15000 -0\tbig.txt",
+            "+1 -0\t中文.txt",
+        ] {
+            assert!(patch.contains(value), "{value}");
+        }
+        // The short diffs are whole and the long one is cut, with a note.
+        assert!(patch.contains("+first text") && patch.contains("+small change"));
+        assert!(patch.contains("diff --git a/big.txt b/big.txt") && patch.contains("+more text"));
+        assert!(patch.contains("行差异未显示"));
+        // Nothing was staged in the real index.
+        assert_eq!(git(&root, &["ls-files"]), "");
+    }
+
+    #[test]
+    fn a_long_diff_of_many_files_keeps_within_the_limit_and_lists_them_all() {
+        let (mut numstat, mut patch) = (String::new(), String::new());
+        for i in 0..2000 {
+            numstat += &format!("40\t0\tdir/file-{i}.txt\n");
+            patch += &format!(
+                "diff --git a/dir/file-{i}.txt b/dir/file-{i}.txt\nnew file mode 100644\n\
+                 index 0000000..1111111\n--- /dev/null\n+++ b/dir/file-{i}.txt\n@@ -0,0 +1,40 @@\n"
+            );
+            patch += &"+a line of text in this file\n".repeat(40);
+        }
+        numstat += "-\t-\timage.png\n";
+        patch += "diff --git a/image.png b/image.png\nBinary files differ\n";
+        let out =
+            String::from_utf8(condense(numstat.as_bytes(), patch.as_bytes(), PATCH_LIMIT)).unwrap();
+        assert!(out.len() <= PATCH_LIMIT, "{}", out.len());
+        assert!(out.starts_with("差异过长，以下已截短。所选改动共 2001 个文件，+80000 -0 行：\n"));
+        assert!(out.contains("+40 -0\tdir/file-0.txt\n") && out.contains("个文件\n\n"));
+        // The short binary entry is whole; files without room are counted, not dropped silently.
+        assert!(out.contains("Binary files differ"));
+        let shown = out.matches("diff --git ").count();
+        assert!(shown > 10 && shown < 2001, "{shown}");
+        assert!(out.ends_with(&format!(
+            "[……另有 {} 个文件的差异未显示，见开头的文件列表]\n",
+            2001 - shown
+        )));
+        // With room for every file, one long file is cut and the short one stays whole.
+        let two = format!(
+            "diff --git a/a b/a\n@@ -1 +1 @@\n{}diff --git a/b b/b\n@@ -1 +1 @@\n+b\n",
+            "+aaaaaaaaaaaaaaa\n".repeat(10000)
+        );
+        let out = String::from_utf8(condense(
+            b"10000\t1\ta\n1\t1\tb\n",
+            two.as_bytes(),
+            PATCH_LIMIT,
+        ))
+        .unwrap();
+        assert!(out.len() <= PATCH_LIMIT && out.contains("diff --git a/b b/b\n@@ -1 +1 @@\n+b\n"));
+        assert!(!out.contains("个文件的差异未显示"));
     }
 
     #[test]
