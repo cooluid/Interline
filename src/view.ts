@@ -9,7 +9,7 @@ import { button, el, icon } from "./dom";
 import { preferences } from "./preferences";
 import { currentLocale, t } from "./i18n";
 import type { DocumentSession } from "./document-session";
-import { operationLabels, type Operations } from "./operations";
+import { discardLabel, operationLabels, type Operations } from "./operations";
 import { FileTree } from "./tree";
 import { ImageView } from "./image-view";
 import { FileInfoView, fileKind, type FileInfo } from "./file-info";
@@ -260,14 +260,7 @@ export class View {
       !dirty || doc.saving || doc.conflicted || !!operations.running;
     button("discard").hidden = !discardable;
     button("discard").disabled = operations.busy;
-    label(
-      "discard",
-      discardable?.status === "D"
-        ? t("discard.restore")
-        : discardable?.status === "A"
-          ? t("discard.deleteNew")
-          : t("discard.changes"),
-    );
+    label("discard", discardLabel(discardable?.status ?? "M"));
     el("status").textContent =
       history && !operations.running
         ? this.commits.loading

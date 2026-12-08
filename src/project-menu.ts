@@ -104,6 +104,13 @@ export class ProjectMenu {
     if (refocus) this.switcher.focus();
   }
 
+  /** Lists the recent projects again, if the menu is open: one was removed. */
+  refresh() {
+    if (!this.open) return;
+    this.render();
+    this.items()[0]?.focus();
+  }
+
   /** Runs a menu action once the menu is out of the way. */
   private choose(action: () => void) {
     return () => {
@@ -141,6 +148,7 @@ export class ProjectMenu {
         );
         here.classList.add("recent-item");
         here.title = project.root;
+        here.dataset.root = project.root;
         here
           .querySelector(".menu-label")!
           .replaceWith(...projectLabel(project));
@@ -225,6 +233,7 @@ export function renderWelcomeRecent(actions: ProjectActions) {
       open.type = "button";
       open.className = "welcome-project";
       open.title = project.root;
+      open.dataset.root = project.root;
       open.disabled = actions.busy();
       open.append(icon("folders"), ...projectLabel(project));
       open.onclick = () => actions.openHere(project.root);

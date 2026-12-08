@@ -160,6 +160,25 @@ export const zh = {
   fold: "折叠",
   unfold: "展开",
 
+  // Right-click menus. {copy} is 拷贝 on macOS and 复制 elsewhere, as each system says it.
+  "edit.undo": "撤销",
+  "edit.redo": "重做",
+  "edit.cut": "剪切",
+  "edit.copy": "拷贝",
+  "edit.copy.other": "复制",
+  "edit.paste": "粘贴",
+  "edit.selectAll": "全选",
+  "edit.find": "查找…",
+  "context.openIn": "在 {name} 中打开",
+  "context.copyPath": "{copy}路径",
+  "context.copyRelativePath": "{copy}相对路径",
+  "context.copyHash": "{copy}提交编号",
+  "context.copyMessage": "{copy}提交说明",
+  "context.openLink": "打开链接",
+  "context.copyLink": "{copy}链接地址",
+  "context.newWindow": "在新窗口中打开",
+  "context.forget": "从最近打开中移除",
+
   // Status bar
   "status.ready": "就绪",
   "status.cancelling": "正在取消…",

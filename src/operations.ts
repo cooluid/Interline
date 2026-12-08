@@ -1,4 +1,9 @@
-import { api, type SwitchTarget, type Switched } from "./api";
+import {
+  api,
+  type ChangeStatus,
+  type SwitchTarget,
+  type Switched,
+} from "./api";
 import { t } from "./i18n";
 import type { DocumentSession } from "./document-session";
 import type { Workspace } from "./workspace";
@@ -8,6 +13,14 @@ export type OperationKind =
 
 /** What the status bar says while an operation runs. */
 export const operationLabels = (kind: OperationKind) => t(`operation.${kind}`);
+
+/** What discarding a change does to the file: restore it, delete it, or undo its edits. */
+export const discardLabel = (status: ChangeStatus) =>
+  status === "D"
+    ? t("discard.restore")
+    : status === "A"
+      ? t("discard.deleteNew")
+      : t("discard.changes");
 
 /** At most this many of the files a switch would overwrite are named when asking. */
 const NAMED_FILES = 8;
@@ -70,7 +83,12 @@ export class Operations {
 
   /** The open file's change, if it can be discarded. */
   get discardable() {
-    const change = this.workspace.change(this.doc.path);
+    return this.discardableAt(this.doc.path);
+  }
+
+  /** A file's change, if it can be discarded. */
+  discardableAt(path: string) {
+    const change = this.workspace.change(path);
     return this.workspace.project?.git &&
       change &&
       change.status !== "U" &&
@@ -190,10 +208,12 @@ export class Operations {
     return result;
   }
 
-  async discard() {
-    const change = this.discardable;
+  /** Discards a file's change, after asking; by default the open file's. */
+  async discard(path = this.doc.path) {
+    const change = this.discardableAt(path);
     if (!change || this.busy) return false;
-    const { path, name } = this.doc;
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const open = path === this.doc.path;
     const trash = this.host.trashName();
     const [question, okLabel] =
       change.status === "D"
@@ -207,9 +227,10 @@ export class Operations {
               t("discard.changes.question", { name, trash }),
               t("discard.changes"),
             ];
-    const draft = this.doc.dirty ? t("discard.draftLost") : "";
+    const draft = open && this.doc.dirty ? t("discard.draftLost") : "";
     if (!(await this.host.confirm(question + draft, okLabel))) return false;
-    return this.run("discard", (root) => api.discardChange(root, path), true);
+    // Only the open file's draft goes with it; another file's leaves the editor alone.
+    return this.run("discard", (root) => api.discardChange(root, path), open);
   }
 
   async cancel() {

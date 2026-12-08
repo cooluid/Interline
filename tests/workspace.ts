@@ -250,6 +250,20 @@ let updateStatus: UpdateStatus = { state: "idle" };
 const updateChecks: boolean[] = [];
 /** Restarts into an update asked for, and how many were called off since. */
 const restarts = { asked: 0, cancelled: 0 };
+/** A right-click menu entry as the app sends it: its own commands carry a channel. */
+interface MenuEntry {
+  text?: string;
+  /** The system's own commands, such as "Copy", and "Separator". */
+  item?: string;
+  enabled?: boolean;
+  accelerator?: string | null;
+  handler?: { onmessage(id: string): void };
+}
+/** Menus made, by resource id, and the one on screen. */
+const menus = new Map<number, MenuEntry[]>();
+let nextResource = 1;
+let menuShown: MenuEntry[] | null = null;
+let clipboard: string | null = null;
 /** How often the open file was read in full, and how often found unchanged. */
 const documentReads = { full: 0, unchanged: 0 };
 /** How often pictures were read in full, and how often found unchanged. */
@@ -334,6 +348,31 @@ const fixture = {
   },
   updateChecks: () => [...updateChecks],
   restarts: () => ({ ...restarts }),
+  /**
+   * The right-click menu on screen, null if none: labels, `-` for separators, `[Copy]` for
+   * the system's own commands, and disabled items in parentheses. Shortcuts follow a tab.
+   */
+  menu: () =>
+    menuShown?.map((entry) =>
+      entry.item === "Separator"
+        ? "-"
+        : entry.item
+          ? `[${entry.item}]`
+          : (entry.enabled === false ? `(${entry.text})` : entry.text!) +
+            (entry.accelerator ? "\t" + entry.accelerator : ""),
+    ) ?? null,
+  /** Chooses an item of the menu on screen, by its label; the menu closes. */
+  chooseMenu: (label: string) => {
+    const entry = menuShown?.find((each) => !each.item && each.text === label);
+    if (!entry?.handler || entry.enabled === false)
+      throw new Error("No such menu item: " + label);
+    menuShown = null;
+    entry.handler.onmessage(label);
+  },
+  /** Closes the menu on screen without choosing, as Escape does. */
+  closeMenu: () => void (menuShown = null),
+  /** What the app last put on the clipboard. */
+  clipboard: () => clipboard,
   /** Stores a file that is not text, by its sizes (null: no such copy). */
   setBinary: (
     path: string,
@@ -452,7 +491,7 @@ mockIPC(
     const input = args as Record<string, unknown>;
     const path = input.path as string;
     if (
-      !/^(read_|list_|open_project|window_start|fetch_in_background|default_app_status|plugin:event|plugin:app|system_locale|set_locale|update_status|check_for_updates|restart_to_update|cancel_restart)/.test(
+      !/^(read_|list_|open_project|window_start|fetch_in_background|default_app_status|plugin:event|plugin:app|plugin:menu|plugin:resources|system_locale|set_locale|update_status|check_for_updates|restart_to_update|cancel_restart)/.test(
         command,
       )
     )
@@ -739,6 +778,21 @@ mockIPC(
         held = undefined;
         return null;
       case "plugin:window|destroy":
+        return null;
+      case "plugin:menu|new": {
+        const rid = nextResource++;
+        const options = input.options as { items?: MenuEntry[] };
+        menus.set(rid, options.items ?? []);
+        return [rid, `menu-${rid}`];
+      }
+      case "plugin:menu|popup":
+        menuShown = menus.get(input.rid as number) ?? null;
+        return null;
+      case "plugin:resources|close":
+        menus.delete(input.rid as number);
+        return null;
+      case "plugin:clipboard-manager|write_text":
+        clipboard = input.text as string;
         return null;
       case "plugin:app|version":
         return "0.1.6";

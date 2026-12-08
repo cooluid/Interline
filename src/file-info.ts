@@ -58,7 +58,8 @@ export interface FileInfo {
   lfs?: boolean;
 }
 
-const revealKey: MessageKey = navigator.platform.includes("Mac")
+/** "Show in Finder", or what the file manager is called on this system. */
+export const revealKey: MessageKey = navigator.platform.includes("Mac")
   ? "reveal.mac"
   : navigator.platform.includes("Win")
     ? "reveal.windows"

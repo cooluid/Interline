@@ -168,6 +168,25 @@ export const en: Record<keyof typeof zh, Message> = {
   fold: "Fold",
   unfold: "Unfold",
 
+  // Right-click menus
+  "edit.undo": "Undo",
+  "edit.redo": "Redo",
+  "edit.cut": "Cut",
+  "edit.copy": "Copy",
+  "edit.copy.other": "Copy",
+  "edit.paste": "Paste",
+  "edit.selectAll": "Select All",
+  "edit.find": "Find…",
+  "context.openIn": "Open in {name}",
+  "context.copyPath": "Copy Path",
+  "context.copyRelativePath": "Copy Relative Path",
+  "context.copyHash": "Copy Commit Hash",
+  "context.copyMessage": "Copy Commit Message",
+  "context.openLink": "Open Link",
+  "context.copyLink": "Copy Link Address",
+  "context.newWindow": "Open in New Window",
+  "context.forget": "Remove from Recent",
+
   // Status bar
   "status.ready": "Ready",
   "status.cancelling": "Cancelling…",

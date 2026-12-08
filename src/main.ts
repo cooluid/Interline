@@ -31,6 +31,8 @@ import {
 import { QuickOpen } from "./quick-open";
 import { imageType } from "./image-view";
 import { AutoFetch } from "./auto-fetch";
+import { setUpAppMenus } from "./app-menus";
+import { setUpContextMenus } from "./context-menu";
 import { History } from "./history";
 import { BranchMenu } from "./branch-menu";
 import { forgetProject, onRecentChange, rememberProject } from "./recent";
@@ -224,13 +226,18 @@ async function save() {
   if (!operations.running) await doc.save();
 }
 
-/** Opens the file in the user's code editor at the cursor, saving unsaved edits first. */
-async function openExternally() {
+/**
+ * Opens a file in the user's code editor: by default the open one, at the cursor, after
+ * saving unsaved edits.
+ */
+async function openExternally(path = doc.path) {
   const editor = editors.current;
   const root = workspace.root;
-  const { file, path } = doc;
-  if (!editor || !root || !file?.exists || workspace.scope === "history")
-    return;
+  if (!editor || !root || !path) return;
+  if (path !== doc.path)
+    return api.openInEditor(root, path, editor.id, null, null);
+  const { file } = doc;
+  if (!file?.exists || workspace.scope === "history") return;
   // The editor reads the file from disk. A draft that conflicts with it stays here.
   if (doc.dirty && !doc.conflicted) await save();
   const cursor = doc.editor && !doc.preview ? doc.editor.cursor : null;
@@ -381,6 +388,38 @@ const projectActions: ProjectActions = {
 };
 const projectMenu = new ProjectMenu(projectActions);
 onRecentChange(() => renderWelcomeRecent(projectActions));
+
+setUpContextMenus(showError);
+setUpAppMenus({
+  root: () => workspace.root,
+  change: (path) => workspace.change(path),
+  discardable: (path) => operations.discardableAt(path),
+  busy: () => operations.busy,
+  discard: (path) => operations.discard(path),
+  externalEditor: () => editors.current,
+  openInEditor: (path) => openExternally(path),
+  reveal: async (path) => {
+    if (workspace.root) await api.revealFile(workspace.root, path);
+  },
+  current: () =>
+    doc.path ? { path: doc.path, exists: !!doc.file?.exists } : undefined,
+  commits: () => history.commits,
+  shownCommit: () => history.commit,
+  message: async (hash) => {
+    const root = workspace.root;
+    return root ? (await api.readCommit(root, hash)).message.trimEnd() : "";
+  },
+  openInNewWindow: (root) => {
+    projectMenu.hide(false);
+    projectActions.openInNewWindow(root);
+  },
+  forgetProject: (root) => {
+    forgetProject(root);
+    renderWelcomeRecent(projectActions);
+    projectMenu.refresh();
+  },
+  run,
+});
 
 async function reload() {
   if (await doc.reload()) await refresh();
