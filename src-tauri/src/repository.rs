@@ -1574,7 +1574,18 @@ mod tests {
         );
         git(&seed.root, &["push", "-q", "-u", "origin", "main"]);
         let (other_dir, other) = temp();
-        git(&other, &["clone", "-q", remote.to_str().unwrap(), "."]);
+        // Set before the checkout, which would otherwise write CRLF on Windows.
+        git(
+            &other,
+            &[
+                "clone",
+                "-q",
+                "-c",
+                "core.autocrlf=false",
+                remote.to_str().unwrap(),
+                ".",
+            ],
+        );
         configure(&other);
         let root = seed.root.clone();
         let mut dirs = seed._dirs;
@@ -1922,11 +1933,18 @@ mod tests {
             let branch = listed.local.into_iter().find(|b| b.name == name).unwrap();
             branch.worktree
         };
+        // Git writes these paths with `/` on Windows too: compare them as paths.
         assert_eq!(worktree(root, "main"), None);
-        assert_eq!(worktree(root, "side").as_deref(), Some(folder_name));
+        assert_eq!(
+            worktree(root, "side").map(PathBuf::from),
+            Some(folder.clone())
+        );
         // Seen from the other worktree, it is `main` that is elsewhere.
         assert_eq!(worktree(&folder, "side"), None);
-        assert_eq!(worktree(&folder, "main").as_deref(), root.to_str());
+        assert_eq!(
+            worktree(&folder, "main").map(PathBuf::from),
+            Some(root.clone())
+        );
         let missing = |name: &str| {
             let listed = crate::branches::list(root).unwrap();
             let branch = listed.local.into_iter().find(|b| b.name == name).unwrap();
@@ -1942,7 +1960,10 @@ mod tests {
             error.contains("另一个工作树") || error.contains("another worktree"),
             "{error}"
         );
-        assert!(error.contains(folder_name), "{error}");
+        assert!(
+            error.contains(folder_name) || error.contains(&folder_name.replace('\\', "/")),
+            "{error}"
+        );
         assert_eq!(git(root, &["branch", "--show-current"]), "main");
 
         // A folder deleted by hand still holds the branch, until Git forgets the worktree.
