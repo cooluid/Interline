@@ -92,6 +92,8 @@ function fileInfo(
 }
 
 function treeMessage(workspace: Workspace, commits: History) {
+  // The search panel says how the search went.
+  if (workspace.scope === "search") return "";
   if (workspace.scope === "history")
     return commits.commits.length
       ? ""
@@ -438,12 +440,16 @@ export class View {
     el("changes").classList.toggle("active", scope === "changes");
     el("files").classList.toggle("active", scope === "files");
     el("history").classList.toggle("active", scope === "history");
+    el("search").classList.toggle("active", scope === "search");
     this.scopeTabs.show(el(scope), project?.root);
     button("changes").disabled = !project?.git;
     button("files").disabled = !project;
     button("history").disabled = !project?.git;
-    el("tree").hidden = scope === "history";
+    button("search").disabled = !project;
+    el("tree").hidden = scope === "history" || scope === "search";
     el("commit-list").hidden = scope !== "history";
+    el("search-panel").hidden = scope !== "search";
+    el("search-results").hidden = scope !== "search";
     const listView = preferences().changesView === "list";
     const viewToggle = button("changes-view");
     viewToggle.hidden = !project?.git;

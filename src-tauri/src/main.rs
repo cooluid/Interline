@@ -10,6 +10,7 @@ mod links;
 mod menu;
 mod model;
 mod repository;
+mod search;
 mod search_path;
 mod text;
 mod update;
@@ -63,6 +64,8 @@ struct WindowState {
     operation: Mutex<Option<Running>>,
     /// What the window shows first, until its page has asked.
     pending: Mutex<Pending>,
+    /// Stops the search in progress; a new search sets it for the one before.
+    search: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 // Only the macOS app is opened files from the file manager (`RunEvent::Opened`).
@@ -168,10 +171,13 @@ impl Session {
             .map(|(label, _)| label.clone())
     }
 
-    /// Drops a closed window's project, which stops watching its files.
+    /// Drops a closed window's project, which stops watching its files and searching them.
     fn forget(&self, label: &str) {
-        if let Ok(mut windows) = self.windows.lock() {
-            windows.remove(label);
+        let Ok(mut windows) = self.windows.lock() else {
+            return;
+        };
+        if let Some(window) = windows.remove(label) {
+            stop_search(&window);
         }
     }
 }
@@ -555,6 +561,54 @@ async fn reveal_file(
     blocking(move || workspace::reveal(&dir, &path)).await
 }
 
+/// Sets the flag that stops the window's search in progress, if any.
+fn stop_search(window: &WindowState) {
+    if let Some(cancel) = window
+        .search
+        .lock()
+        .ok()
+        .and_then(|mut search| search.take())
+    {
+        cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Searches the text of the project's files. A new search stops the one before, which then
+/// resolves to null, as it does after `cancel_search`.
+#[tauri::command]
+async fn search_files(
+    root: String,
+    query: search::Query,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<Option<search::Results>, String> {
+    let state = state.window(window.label())?;
+    let (dir, git) = state.current(&root)?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let previous = state
+        .search
+        .lock()
+        .map_err(|_| broken_state())?
+        .replace(cancel.clone());
+    if let Some(previous) = previous {
+        previous.store(true, Ordering::Relaxed);
+    }
+    let flag = cancel.clone();
+    let result = blocking(move || search::search(&dir, git, &query, &flag)).await;
+    if let Ok(mut search) = state.search.lock() {
+        if search.as_ref().is_some_and(|now| Arc::ptr_eq(now, &cancel)) {
+            *search = None;
+        }
+    }
+    result
+}
+
+#[tauri::command]
+fn cancel_search(window: tauri::Window, state: State<'_, Session>) -> Result<(), String> {
+    stop_search(&*state.window(window.label())?);
+    Ok(())
+}
+
 /// The project of the calling window, which must be a Git repository.
 fn repository_of(window: &tauri::Window, state: &Session, root: &str) -> Result<PathBuf, String> {
     let (dir, git) = state.current(window.label(), root)?;
@@ -908,6 +962,8 @@ fn main() {
             read_document,
             read_images,
             reveal_file,
+            search_files,
+            cancel_search,
             open_link,
             list_editors,
             open_in_editor,

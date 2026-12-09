@@ -45,6 +45,10 @@ import {
   Palette,
   Info,
   X,
+  Search,
+  CaseSensitive,
+  WholeWord,
+  Regex,
   type IconNode,
 } from "lucide";
 
@@ -94,6 +98,10 @@ const icons = {
   palette: Palette,
   info: Info,
   close: X,
+  search: Search,
+  case: CaseSensitive,
+  word: WholeWord,
+  regex: Regex,
 } satisfies Record<string, IconNode>;
 export type IconName = keyof typeof icons;
 

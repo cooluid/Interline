@@ -29,6 +29,7 @@ import {
   type ProjectActions,
 } from "./project-menu";
 import { QuickOpen } from "./quick-open";
+import { ProjectSearch } from "./search";
 import { imageType } from "./image-view";
 import { AutoFetch } from "./auto-fetch";
 import { setUpAppMenus } from "./app-menus";
@@ -175,6 +176,12 @@ const quickOpen = new QuickOpen({
   open: (path) => run(() => openFromQuickOpen(path)),
 });
 
+const projectSearch = new ProjectSearch({
+  root: () => workspace.root,
+  open: (path, line, from, to, focus) =>
+    openSearchResult(path, line, from, to, focus).catch(showError),
+});
+
 /** Opens a file a Markdown link points to, if the project has it. */
 async function openLinked(path: string) {
   const root = workspace.root;
@@ -186,20 +193,66 @@ async function openLinked(path: string) {
   await openFromQuickOpen(path);
 }
 
-/** Opens a file found by name, then shows it in the file tree and puts the cursor in it. */
+/**
+ * Opens a file found by name, then shows it in the file tree and puts the cursor in it.
+ * Search results stay in the sidebar, as in VS Code.
+ */
 async function openFromQuickOpen(path: string) {
   if (!(await doc.select(path))) return;
   // Another file may have been opened while this one loaded.
   if (doc.path !== path) return;
-  if (workspace.paths.includes(path)) workspace.reveal(path);
-  else {
-    workspace.setScope("files", path);
+  if (workspace.scope !== "search") {
+    if (workspace.paths.includes(path)) workspace.reveal(path);
+    else {
+      workspace.setScope("files", path);
+      view.tree();
+      await workspace.loadFiles();
+    }
     view.tree();
-    await workspace.loadFiles();
+    view.fileTree.scrollTo(path);
   }
-  view.tree();
-  view.fileTree.scrollTo(path);
   doc.editor?.focus();
+}
+
+/** Opens a search result: the file's text, at the line, with the match selected. */
+async function openSearchResult(
+  path: string,
+  line: number,
+  from: number,
+  to: number,
+  focus: boolean,
+) {
+  if (!(await doc.select(path)) || doc.path !== path) return;
+  const editor = doc.editor;
+  // A picture, or a file too large for the editor, shows as it is.
+  if (!editor) return;
+  // The comparison folds lines that didn't change, and the preview has no lines.
+  if (doc.preview || editor.mode !== "edit") doc.show("edit");
+  editor.reveal(line, from, to);
+  if (focus) editor.focus();
+}
+
+/**
+ * ⇧⌘F / Ctrl+Shift+F, and the Search tab: the search box in the sidebar, with the text
+ * selected in the editor when `seed` asks for it.
+ */
+async function findInFiles(seed: boolean) {
+  if (!workspace.project) return;
+  const selected =
+    seed && doc.editor && !doc.preview && workspace.scope !== "history"
+      ? doc.editor.searchSeed
+      : "";
+  if (selected) projectSearch.seed(selected);
+  if (preferences().sidebarHidden) updatePreferences({ sidebarHidden: false });
+  if (workspace.scope === "search") {
+    projectSearch.focus();
+    if (selected) await projectSearch.run();
+    return;
+  }
+  // The panel shows as soon as the scope switches, before the search runs.
+  const switching = setScope("search");
+  projectSearch.focus();
+  await switching;
 }
 
 /**
@@ -318,6 +371,7 @@ async function setScope(next: Scope) {
   if (!workspace.setScope(next, doc.path)) return;
   view.fileTree.stopNaming(false);
   view.tree();
+  if (next === "search") await projectSearch.refresh();
   if (next === "files" && (await workspace.loadFiles())) view.tree();
   if (next === "history") await history.refresh();
 }
@@ -344,6 +398,7 @@ async function activate(folder: string, file: string | null = null) {
   message.value = messageDrafts.get(next.root) ?? "";
   assistant.reset();
   quickOpen.reset();
+  projectSearch.reset();
   view.fileTree.stopNaming(false);
   doc.close();
   el("error").hidden = true;
@@ -427,7 +482,10 @@ setUpAppMenus({
   discardable: (path) => operations.discardableAt(path),
   busy: () => operations.busy,
   discard: (path) => operations.discard(path),
-  listsFiles: () => !!workspace.root && workspace.scope !== "history",
+  listsFiles: () =>
+    !!workspace.root &&
+    workspace.scope !== "history" &&
+    workspace.scope !== "search",
   newFile,
   externalEditor: () => editors.current,
   openInEditor: (path) => openExternally(path),
@@ -467,6 +525,7 @@ button("settings").onclick = () => run(() => assistant.configure());
 button("generate-message").onclick = () => run(() => assistant.generate());
 button("changes").onclick = () => run(() => setScope("changes"));
 button("history").onclick = () => run(() => setScope("history"));
+button("search").onclick = () => run(() => findInFiles(false));
 button("changes-view").onclick = () =>
   updatePreferences({
     changesView: preferences().changesView === "list" ? "tree" : "list",
@@ -510,23 +569,26 @@ button("edit-mode").onclick = () => doc.show("edit");
 button("preview-mode").onclick = () => doc.showPreview();
 button("open-external").onclick = () => run(openExternally);
 
-// ⇧⌘A (Ctrl+Shift+A) opens the file in the external editor. Taken before the editor sees
-// it: on Windows and Linux, CodeMirror would select everything first (Ctrl+A), moving the
-// cursor whose line the external editor is to show.
+// ⇧⌘A (Ctrl+Shift+A) opens the file in the external editor, and ⇧⌘F (Ctrl+Shift+F)
+// searches the project's files. Taken before the editor sees them: on Windows and Linux,
+// CodeMirror would select everything first (Ctrl+A), moving the cursor whose line the
+// external editor is to show.
 window.addEventListener(
   "keydown",
   (e) => {
+    const key = e.key.toLowerCase();
     if (
-      e.key.toLowerCase() === "a" &&
+      (key === "a" || key === "f") &&
       e.shiftKey &&
       !e.altKey &&
       (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
       !settingsDialog.open &&
+      !assistant.settings.open &&
       !quickOpen.open
     ) {
       e.preventDefault();
       e.stopPropagation();
-      run(openExternally);
+      run(key === "a" ? openExternally : () => findInFiles(true));
     }
   },
   true,
@@ -625,6 +687,7 @@ async function applyLocale() {
     view.fileInfo.localize();
     view.markdownView.localize();
     view.historyView.localize();
+    projectSearch.localize();
     editorSettingsChanged();
     doc.editor?.applySettings();
     view.tree();

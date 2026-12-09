@@ -101,6 +101,50 @@ export interface FileListing {
 /** Matches `MAX_LISTED_FILES` in `src-tauri/src/workspace.rs`. */
 export const FILE_LIST_LIMIT = 50_000;
 
+/** What to look for in the project's files, as the three switches beside the box set it. */
+export interface SearchQuery {
+  pattern: string;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  regex: boolean;
+}
+/** A line that matches; offsets are in UTF-16 code units, as JavaScript strings count. */
+export interface SearchLine {
+  /** Counted from 1. */
+  number: number;
+  /** The line without its indentation, cut around the first match when it is long. */
+  text: string;
+  /** Where the matches are in `text`. */
+  ranges: [number, number][];
+  /** Whether `text` leaves out part of the line before it, or after it. */
+  cutStart: boolean;
+  cutEnd: boolean;
+  /** The first match in the whole line: what the editor selects. */
+  from: number;
+  to: number;
+}
+export interface SearchFile {
+  path: string;
+  lines: SearchLine[];
+  /** Matching lines that aren't listed. */
+  more: number;
+  /** Matches in the whole file. */
+  matches: number;
+}
+export interface SearchResults {
+  files: SearchFile[];
+  /** Matches in the files listed, counting the lines that aren't listed. */
+  matches: number;
+  /** The search stopped at `SEARCH_LIMIT` lines: other files may match too. */
+  truncated: boolean;
+  /** A plain folder with more files than are listed: only those were searched. */
+  filesTruncated: boolean;
+  /** Text files over 10 MB, which were not searched. */
+  skipped: number;
+}
+/** Matches `MAX_LINES` in `src-tauri/src/search.rs`. */
+export const SEARCH_LIMIT = 2000;
+
 /** What a change status means, in the interface language. */
 export const changeLabel = (status: ChangeStatus) => t(`change.${status}`);
 
@@ -243,6 +287,10 @@ export const api = {
   newWindow: (path: string | null) => invoke<void>("new_window", { path }),
   readChanges: (root: string) => invoke<Snapshot>("read_changes", { root }),
   listFiles: (root: string) => invoke<FileListing>("list_files", { root }),
+  /** Resolves to null when a newer search, or `cancelSearch`, stopped this one. */
+  searchFiles: (root: string, query: SearchQuery) =>
+    invoke<SearchResults | null>("search_files", { root, query }),
+  cancelSearch: () => invoke<void>("cancel_search"),
   /** `encoding` reads the file in that encoding instead of recognising it. */
   readDocument: (
     root: string,
