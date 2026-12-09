@@ -32,6 +32,8 @@ export class DocumentEditor {
   private serialized?: string;
   /** The committed text; null where there is none, as in a folder that isn't a repository. */
   private base: string | null;
+  /** The match a search result selected, while it stays selected. */
+  private revealed?: { anchor: number; head: number };
 
   constructor(
     parent: HTMLElement,
@@ -163,6 +165,38 @@ export class DocumentEditor {
       effects: settingsEffects(page.state.doc),
     }).state;
     page.version = settingsVersion();
+  }
+
+  /**
+   * Selects `from`–`to` (UTF-16 code units) on line `number`, counted from 1, and scrolls it
+   * to the middle. The file may have changed since it was searched, so both are kept inside it.
+   */
+  reveal(number: number, from: number, to: number) {
+    const { doc } = this.view.state;
+    const line = doc.line(Math.min(Math.max(number, 1), doc.lines));
+    const anchor = line.from + Math.min(from, line.length);
+    const head = line.from + Math.min(Math.max(to, from), line.length);
+    this.revealed = { anchor, head };
+    this.view.dispatch({
+      selection: EditorSelection.range(anchor, head),
+      effects: EditorView.scrollIntoView(anchor, { y: "center" }),
+    });
+  }
+
+  /**
+   * What ⇧⌘F looks for: the selected text, when it is part of one line. Not the match that a
+   * search result selected, which would replace an expression with what it found.
+   */
+  get searchSeed() {
+    const { main } = this.active.state.selection;
+    const revealed = this.revealed;
+    if (
+      main.empty ||
+      (revealed?.anchor === main.anchor && revealed.head === main.head)
+    )
+      return "";
+    const text = this.active.state.sliceDoc(main.from, main.to);
+    return text.includes("\n") || text.length > 200 ? "" : text;
   }
 
   focus() {

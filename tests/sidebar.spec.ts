@@ -78,11 +78,11 @@ test("提交说明空着时只占一行，聚焦或写了字才展开", async ({
   await expect.poll(height).toBeLessThan(40);
 });
 
-test("切换改动、全部文件和历史时，三个标签不动，高亮滑到选中的标签下", async ({
+test("切换改动、全部文件、历史和搜索时，四个标签不动，高亮滑到选中的标签下", async ({
   page,
 }) => {
   await openFixture(page);
-  const tabs = ["#changes", "#files", "#history"];
+  const tabs = ["#changes", "#files", "#history", "#search"];
   const boxes = () =>
     Promise.all(
       tabs.map(async (tab) => {
@@ -106,6 +106,7 @@ test("切换改动、全部文件和历史时，三个标签不动，高亮滑�
   for (const [index, tab] of [
     [1, "#files"],
     [2, "#history"],
+    [3, "#search"],
     [0, "#changes"],
   ] as const) {
     await page.locator(tab).click();

@@ -10,8 +10,8 @@ function samePaths(a: string[], b: string[]) {
   return a.length === b.length && a.every((path, i) => path === b[i]);
 }
 
-/** What the sidebar lists: the changes, all files, or the commit history. */
-export type Scope = "changes" | "files" | "history";
+/** What the sidebar lists: the changes, all files, the commit history, or search results. */
+export type Scope = "changes" | "files" | "history" | "search";
 
 /** The open project and what the sidebar lists for it. */
 export class Workspace {
@@ -33,6 +33,8 @@ export class Workspace {
     files: new Set(),
     // Folders of the open commit's files.
     history: new Set(),
+    // Search results are files, not a tree.
+    search: new Set(),
   };
   /** Changed files the user left out of the next commit; new changes start included. */
   readonly excluded = new Set<string>();
@@ -43,9 +45,9 @@ export class Workspace {
   get root() {
     return this.project?.root;
   }
-  /** What the file tree lists; the history scope lists commits instead. */
+  /** What the file tree lists; the history and search scopes list commits and lines instead. */
   get paths() {
-    if (this.scope === "history") return [];
+    if (this.scope === "history" || this.scope === "search") return [];
     return this.scope === "changes"
       ? Object.keys(this.snapshot.changes)
       : this.files;
@@ -191,7 +193,9 @@ export class Workspace {
    */
   setScope(next: Scope, reveal: string) {
     const project = this.project;
-    if (!project || (next !== "files" && !project.git)) return false;
+    if (!project) return false;
+    if ((next === "changes" || next === "history") && !project.git)
+      return false;
     if (next === "files") {
       this.filesLoading = !this.listedOnce;
       const parts = reveal ? reveal.split("/") : [];

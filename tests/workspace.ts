@@ -8,9 +8,13 @@ import type {
   CommitPath,
   ImageCopy,
   ModelSettings,
+  SearchFile,
+  SearchQuery,
+  SearchResults,
   Snapshot,
   UpdateStatus,
 } from "../src/api";
+import { SEARCH_LIMIT } from "../src/api";
 import { BLUE, RED } from "./pictures";
 
 const root = "/interline-test";
@@ -268,6 +272,10 @@ let clipboard: string | null = null;
 const documentReads = { full: 0, unchanged: 0 };
 /** How often pictures were read in full, and how often found unchanged. */
 const pictureReads = { full: 0, unchanged: 0 };
+/** Whether the next search waits for `finishSearch`, and the one waiting: it ends with its
+ * results, or with null when a newer search or `cancel_search` stops it, as in the backend. */
+let holdSearch = false;
+let heldSearch: ((stopped: boolean) => void) | undefined;
 
 /** Lets tests change the fake disk and repository and answer dialogs. */
 const fixture = {
@@ -373,6 +381,9 @@ const fixture = {
   closeMenu: () => void (menuShown = null),
   /** What the app last put on the clipboard. */
   clipboard: () => clipboard,
+  /** Keeps the next search running until `finishSearch`, or until another one starts. */
+  holdSearch: () => void (holdSearch = true),
+  finishSearch: () => heldSearch?.(false),
   /** Stores a file that is not text, by its sizes (null: no such copy). */
   setBinary: (
     path: string,
@@ -482,6 +493,80 @@ function readFixtureDocument(input: Record<string, unknown>) {
     tooLarge: false,
     encoding: "UTF-8",
     bom: false,
+  };
+}
+
+/**
+ * Searches the fake disk as the backend searches the project: in path order, line by line,
+ * at most 100 lines a file and `SEARCH_LIMIT` in all. Lines aren't cut here.
+ */
+function searchDisk(query: SearchQuery): SearchResults {
+  const source = query.regex
+    ? query.pattern
+    : query.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const body = query.wholeWord
+    ? `(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`
+    : source;
+  let matcher: RegExp;
+  try {
+    matcher = new RegExp(body, query.caseSensitive ? "gu" : "giu");
+  } catch {
+    throw "正则表达式有误：unclosed group";
+  }
+  const files: SearchFile[] = [];
+  let listed = 0;
+  let matches = 0;
+  let truncated = false;
+  for (const path of [...disk.keys()].sort()) {
+    if (removed.has(path) || binaries.has(path) || tooLarge.has(path)) continue;
+    if (listed >= SEARCH_LIMIT) {
+      truncated = true;
+      break;
+    }
+    const file: SearchFile = { path, lines: [], more: 0, matches: 0 };
+    disk
+      .get(path)!
+      .split("\n")
+      .forEach((raw, index) => {
+        const line = raw.replace(/\r$/, "");
+        const ranges = [...line.matchAll(matcher)]
+          .filter((match) => match[0])
+          .map((match): [number, number] => [
+            match.index,
+            match.index + match[0].length,
+          ]);
+        if (!ranges.length) return;
+        file.matches += ranges.length;
+        if (file.lines.length === 100 || listed === SEARCH_LIMIT) {
+          file.more++;
+          return;
+        }
+        const indent = Math.min(
+          line.length - line.trimStart().length,
+          ranges[0][0],
+        );
+        file.lines.push({
+          number: index + 1,
+          text: line.slice(indent),
+          ranges: ranges.map(([from, to]) => [from - indent, to - indent]),
+          cutStart: false,
+          cutEnd: false,
+          from: ranges[0][0],
+          to: ranges[0][1],
+        });
+        listed++;
+      });
+    if (!file.matches) continue;
+    if (file.more && listed === SEARCH_LIMIT) truncated = true;
+    matches += file.matches;
+    files.push(file);
+  }
+  return {
+    files,
+    matches,
+    truncated,
+    filesTruncated: listTruncated,
+    skipped: 0,
   };
 }
 
@@ -597,6 +682,27 @@ mockIPC(
           ),
           truncated: listTruncated,
         }));
+      case "search_files": {
+        // A newer search stops the one before.
+        heldSearch?.(true);
+        const failure = failures.get(command);
+        failures.delete(command);
+        if (failure) throw failure;
+        const query = input.query as SearchQuery;
+        if (!holdSearch) return searchDisk(query);
+        holdSearch = false;
+        // Found now, so that finishing it later costs only what the interface does.
+        const results = searchDisk(query);
+        return new Promise((resolve) => {
+          heldSearch = (stopped) => {
+            heldSearch = undefined;
+            resolve(stopped ? null : results);
+          };
+        });
+      }
+      case "cancel_search":
+        heldSearch?.(true);
+        return null;
       case "read_document": {
         const read: Partial<FileData> = readFixtureDocument(input);
         if (lfsElsewhere.has(input.path as string))

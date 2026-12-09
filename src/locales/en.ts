@@ -38,6 +38,7 @@ export const en: Record<keyof typeof zh, Message> = {
   "scope.changes": "Changes",
   "scope.files": "All Files",
   "scope.history": "History",
+  "scope.search": "Search",
   "time.justNow": "just now",
   "history.label": "Commit history",
   "history.empty": "No commits yet",
@@ -234,6 +235,28 @@ export const en: Record<keyof typeof zh, Message> = {
   "quickOpen.hint": "Type a file name",
   "quickOpen.truncated": "Too many files: only the first {count} are searched.",
   "quickOpen.failed": "Could not read the file list: {error}",
+
+  // Search in files
+  "search.placeholder": "Search in files",
+  "search.options": "Search options",
+  "search.results": "Search results",
+  "search.case": "Match Case ({key})",
+  "search.word": "Match Whole Word ({key})",
+  "search.regex": "Use Regular Expression ({key})",
+  "search.hint": "Find text in every file of the project.",
+  "search.searching": "Searching…",
+  "search.none": "No results found",
+  "search.found": ({ count, files }) =>
+    `${plural(count, "result", "results")} in ${plural(files, "file", "files")}`,
+  "search.fileCount": ({ count }) => plural(count, "result", "results"),
+  "search.more": ({ count }) =>
+    `${plural(count, "more line", "more lines")} not listed`,
+  "search.truncated":
+    "Too many results: only some are listed. Try something more specific.",
+  "search.filesTruncated":
+    "Too many files: only the first {count} were searched.",
+  "search.skipped": ({ count }) =>
+    `${plural(count, "file", "files")} over 10 MB not searched.`,
 
   // Git operations
   "operation.commit": "Committing…",

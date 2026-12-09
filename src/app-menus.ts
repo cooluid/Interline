@@ -149,6 +149,13 @@ export function setUpAppMenus(host: AppMenuHost) {
     ];
   });
 
+  // Search results: the file a row is in.
+  contextMenu(
+    "#search-results [data-path]",
+    (row) => fileEntries(row.dataset.path!, false),
+    { mark: true },
+  );
+
   // History: files as they were in a commit, so only their paths.
   contextMenu(
     "#commit-files .tree-row",

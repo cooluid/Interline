@@ -143,12 +143,49 @@
                 ><span data-i18n="scope.files">全部文件</span></button
               ><button id="history">
                 <i data-icon="history"></i
-                ><span data-i18n="scope.history">历史</span>
+                ><span data-i18n="scope.history">历史</span></button
+              ><button id="search">
+                <i data-icon="search"></i
+                ><span data-i18n="scope.search">搜索</span>
               </button>
             </div>
             <button id="changes-view" class="scope-view" type="button" hidden>
               <i data-icon="tree"></i>
             </button>
+          </div>
+          <div id="search-panel" class="search-panel" hidden>
+            <div class="search-box">
+              <input
+                id="search-input"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                aria-controls="search-results"
+                data-i18n-placeholder="search.placeholder"
+                data-i18n-label="search.placeholder"
+                placeholder="在文件中搜索"
+                aria-label="在文件中搜索"
+              />
+              <div
+                class="search-options"
+                role="group"
+                data-i18n-label="search.options"
+                aria-label="搜索选项"
+              >
+                <button id="search-case" type="button" aria-pressed="false">
+                  <i data-icon="case"></i></button
+                ><button id="search-word" type="button" aria-pressed="false">
+                  <i data-icon="word"></i></button
+                ><button id="search-regex" type="button" aria-pressed="false">
+                  <i data-icon="regex"></i>
+                </button>
+              </div>
+            </div>
+            <p
+              id="search-summary"
+              class="search-summary"
+              aria-live="polite"
+            ></p>
           </div>
           <div id="tree-area" class="tree-area">
             <div
@@ -162,6 +199,14 @@
               role="listbox"
               data-i18n-label="history.label"
               aria-label="提交历史"
+              hidden
+            ></div>
+            <div
+              id="search-results"
+              role="tree"
+              tabindex="0"
+              data-i18n-label="search.results"
+              aria-label="搜索结果"
               hidden
             ></div>
             <div id="tree-message" class="tree-message"></div>

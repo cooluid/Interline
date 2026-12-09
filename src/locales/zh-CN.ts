@@ -38,6 +38,7 @@ export const zh = {
   "scope.changes": "改动",
   "scope.files": "全部文件",
   "scope.history": "历史",
+  "scope.search": "搜索",
   "time.justNow": "刚刚",
   "history.label": "提交历史",
   "history.empty": "还没有提交",
@@ -223,6 +224,23 @@ export const zh = {
   "quickOpen.hint": "输入文件名查找",
   "quickOpen.truncated": "文件太多，只在前 {count} 个里查找。",
   "quickOpen.failed": "无法读取文件列表：{error}",
+
+  // Search in files
+  "search.placeholder": "在文件中搜索",
+  "search.options": "搜索选项",
+  "search.results": "搜索结果",
+  "search.case": "区分大小写 ({key})",
+  "search.word": "全字匹配 ({key})",
+  "search.regex": "使用正则表达式 ({key})",
+  "search.hint": "在项目所有文件的内容中查找。",
+  "search.searching": "正在搜索…",
+  "search.none": "没有找到结果",
+  "search.found": "{files} 个文件中有 {count} 处结果",
+  "search.fileCount": "{count} 处结果",
+  "search.more": "还有 {count} 行没有列出",
+  "search.truncated": "结果太多，只列出了一部分。换个更具体的词试试。",
+  "search.filesTruncated": "文件太多，只搜索了前 {count} 个。",
+  "search.skipped": "{count} 个超过 10 MB 的文件没有搜索。",
 
   // Git operations
   "operation.commit": "正在提交…",
