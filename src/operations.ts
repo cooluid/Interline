@@ -25,6 +25,33 @@ export const discardLabel = (status: ChangeStatus) =>
 /** At most this many of the files a switch would overwrite are named when asking. */
 const NAMED_FILES = 8;
 
+/** Asks about discarding several changes: names the first few, and says what becomes of them. */
+function discardManyQuestion(
+  changes: [string, ChangeStatus][],
+  trash: string,
+  draftLost: boolean,
+) {
+  const count = changes.length;
+  const named = changes.slice(0, NAMED_FILES).map(([path]) => `· ${path}`);
+  if (count > NAMED_FILES)
+    named.push(t("switch.blocked.more", { count: count - NAMED_FILES }));
+  const added = changes.filter(([, status]) => status === "A").length;
+  const deleted = changes.filter(([, status]) => status === "D").length;
+  // Deleted files are not on disk; the backend trashes the others, several as one folder.
+  const onDisk = count - deleted;
+  const notes = [
+    added ? t("discard.many.added", { count: added }) : "",
+    deleted ? t("discard.many.deleted", { count: deleted }) : "",
+    onDisk > 1
+      ? t("discard.many.folder", { trash })
+      : onDisk
+        ? t("discard.many.trash", { trash })
+        : "",
+    draftLost ? t("discard.draftLost") : "",
+  ].join("");
+  return `${t("discard.many.question", { count })}\n${named.join("\n")}\n\n${notes}`;
+}
+
 /** Asks whether to leave the uncommitted changes on `branch` so that the switch can go on. */
 function leaveQuestion(target: SwitchTarget, branch: string, files: string[]) {
   const named = files.slice(0, NAMED_FILES).map((path) => `· ${path}`);
@@ -230,7 +257,36 @@ export class Operations {
     const draft = open && this.doc.dirty ? t("discard.draftLost") : "";
     if (!(await this.host.confirm(question + draft, okLabel))) return false;
     // Only the open file's draft goes with it; another file's leaves the editor alone.
-    return this.run("discard", (root) => api.discardChange(root, path), open);
+    return this.run(
+      "discard",
+      (root) => api.discardChanges(root, [path]),
+      open,
+    );
+  }
+
+  /** Those of `paths` whose changes can be discarded. */
+  discardableOf(paths: string[]) {
+    return paths.filter((path) => this.discardableAt(path));
+  }
+
+  /** Discards the changes of several files at once, after asking; one is asked as `discard`. */
+  async discardMany(paths: string[]) {
+    const chosen = this.discardableOf(paths);
+    if (this.busy || !chosen.length) return false;
+    if (chosen.length === 1) return this.discard(chosen[0]);
+    const open = chosen.includes(this.doc.path);
+    const question = discardManyQuestion(
+      chosen.map((path) => [path, this.workspace.change(path)!.status]),
+      this.host.trashName(),
+      open && this.doc.dirty,
+    );
+    const okLabel = t("discard.many.ok", { count: chosen.length });
+    if (!(await this.host.confirm(question, okLabel))) return false;
+    return this.run(
+      "discard",
+      (root) => api.discardChanges(root, chosen),
+      open,
+    );
   }
 
   async cancel() {

@@ -228,8 +228,8 @@ test("放弃改动需要确认，确认后恢复为上次提交的内容", async
   await page.evaluate(() => window.fixture.answerConfirm(true));
   await discard.click();
   await expect
-    .poll(() => fixture(page).last("discard_change"))
-    .toEqual({ root: "/interline-test", path: "large.txt" });
+    .poll(() => fixture(page).last("discard_changes"))
+    .toEqual({ root: "/interline-test", paths: ["large.txt"] });
   await expect(page.locator("#change-label")).toBeHidden();
   await expect(discard).toBeHidden();
   await expect(page.locator('[data-path="large.txt"]')).toHaveCount(0);
@@ -401,4 +401,63 @@ test("改动默认平铺显示所在目录，可以切换成树并记住", async
   // The full file list is always a tree, so the switch only belongs to the changes.
   await page.getByRole("button", { name: "全部文件", exact: true }).click();
   await expect(page.locator("#changes-view")).toBeHidden();
+});
+
+test("勾选的改动可以一起放弃，确认时列出文件并说明去向", async ({ page }) => {
+  await page.evaluate(async () => {
+    window.fixture.setDisk("feature/a.ts", "a\n");
+    window.fixture.setChange("feature/a.ts", { status: "A", oldPath: null });
+    window.fixture.setChange("gone.txt", { status: "D", oldPath: null });
+    window.fixture.setChange("both.txt", { status: "U", oldPath: null });
+    await window.fixture.changed();
+  });
+  await expect(page.locator("#selected-count")).toHaveText("已选 4 / 4");
+  const discard = page.locator("#discard-selected");
+  await expect(discard).toHaveAttribute("title", "放弃所选 4 个文件的改动…");
+
+  await page.evaluate(() => window.fixture.answerConfirm(false));
+  await discard.click();
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.prompts()))
+    .toBe(1);
+  const question = await page.evaluate(() => window.fixture.lastPrompt());
+  expect(question).toContain("放弃这 4 个文件的改动？");
+  expect(question).toContain("· feature/a.ts");
+  expect(question).toContain("其中 2 个新文件会被删除。");
+  expect(question).toContain("1 个已删除的文件会恢复。");
+  expect(question).toContain("一起放进废纸篓里的一个文件夹");
+  expect(question).not.toContain("both.txt");
+  expect(await fixture(page).last("discard_changes")).toBeUndefined();
+
+  await page.evaluate(() => window.fixture.answerConfirm(true));
+  await discard.click();
+  await expect
+    .poll(() => fixture(page).last("discard_changes"))
+    .toEqual({
+      root: "/interline-test",
+      paths: ["short.txt", "large.txt", "feature/a.ts", "gone.txt"],
+    });
+  // The conflict stays, and with nothing left to commit the panel goes.
+  await expect(page.locator('[data-path="both.txt"]')).toBeVisible();
+  await expect(page.locator("#tree .tree-row")).toHaveCount(1);
+  await expect(page.locator("#commit-panel")).toBeHidden();
+});
+
+test("放弃所选只管勾选的文件；只剩一个时按单个文件询问", async ({ page }) => {
+  await page.getByRole("checkbox", { name: "提交时包含 short.txt" }).uncheck();
+  await expect(page.locator("#discard-selected")).toHaveAttribute(
+    "title",
+    "放弃所选 1 个文件的改动…",
+  );
+  await page.locator("#discard-selected").click();
+  await expect
+    .poll(() => fixture(page).last("discard_changes"))
+    .toEqual({ root: "/interline-test", paths: ["large.txt"] });
+  expect(await page.evaluate(() => window.fixture.lastPrompt())).toContain(
+    "放弃“large.txt”的改动？",
+  );
+  await expect(page.locator('[data-path="short.txt"]')).toBeVisible();
+
+  await page.getByRole("checkbox", { name: "提交时包含 short.txt" }).uncheck();
+  await expect(page.locator("#discard-selected")).toBeDisabled();
 });

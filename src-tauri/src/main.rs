@@ -816,14 +816,14 @@ async fn pull_branch(
 }
 
 #[tauri::command]
-async fn discard_change(
+async fn discard_changes(
     root: String,
-    path: String,
+    paths: Vec<String>,
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<(), String> {
     operation(&window, &state, &root, move |repo| {
-        repository::discard(repo, &path, &repository::move_to_trash)
+        repository::discard(repo, &paths, &repository::move_to_trash)
     })
     .await
 }
@@ -928,7 +928,7 @@ fn main() {
             pull_branch,
             fetch_remote,
             fetch_in_background,
-            discard_change,
+            discard_changes,
             cancel_operation,
             system_locale,
             set_locale,

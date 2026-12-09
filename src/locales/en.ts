@@ -295,6 +295,23 @@ export const en: Record<keyof typeof zh, Message> = {
   "discard.changes.question":
     "Discard the changes to “{name}”? The current file moves to the {trash}.",
   "discard.draftLost": " Unsaved edits are lost too.",
+  "discard.many.question": ({ count }) =>
+    `Discard the changes to these ${plural(count, "file", "files")}?`,
+  "discard.many.added": ({ count }) =>
+    Number(count) === 1
+      ? "1 new file is deleted. "
+      : `${count} new files are deleted. `,
+  "discard.many.deleted": ({ count }) =>
+    Number(count) === 1
+      ? "1 deleted file comes back. "
+      : `${count} deleted files come back. `,
+  "discard.many.trash": "The current file moves to the {trash}.",
+  "discard.many.folder":
+    "The current files move to the {trash} together, in one folder laid out like the project, so a mistake can be undone from there.",
+  "discard.many.ok": ({ count }) => `Discard ${plural(count, "File", "Files")}`,
+  "discard.selected": ({ count }) =>
+    `Discard Changes to ${plural(count, "Selected File", "Selected Files")}…`,
+  "discard.folder": "Discard Changes in This Folder…",
   "trash.mac": "Trash",
   "trash.other": "Recycle Bin",
   "confirm.discardDraft": "Discard unsaved edits to “{name}”?",

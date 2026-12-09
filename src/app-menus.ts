@@ -27,6 +27,9 @@ export interface AppMenuHost {
   /** Asks in the file tree for the name of a new file in `folder`; `from` is the row clicked. */
   newFile(folder: string, from: string): void;
   discard(path: string): Promise<unknown>;
+  /** The changes in a folder that can be discarded. */
+  changedIn(folder: string): string[];
+  discardMany(paths: string[]): Promise<unknown>;
   externalEditor(): EditorChoice | undefined;
   /** Opens a file in the external editor; the open file after saving, at its cursor. */
   openInEditor(path: string): Promise<unknown>;
@@ -85,6 +88,7 @@ export function setUpAppMenus(host: AppMenuHost) {
     // A deleted file is not on disk; a nested repository is a folder of its own.
     const onDisk = change?.status !== "D";
     const discardable = !folder && host.discardable(path);
+    const changedIn = folder ? host.changedIn(path) : [];
     const current = host.current()?.path === path;
     return [
       !folder && onDisk && change?.status !== "N" && openIn(path, current),
@@ -99,6 +103,11 @@ export function setUpAppMenus(host: AppMenuHost) {
         label: discardLabel(discardable.status) + "…",
         enabled: !host.busy(),
         run: () => host.run(() => host.discard(path)),
+      },
+      changedIn.length > 0 && {
+        label: t("discard.folder"),
+        enabled: !host.busy(),
+        run: () => host.run(() => host.discardMany(changedIn)),
       },
     ];
   };

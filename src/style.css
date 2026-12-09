@@ -1006,6 +1006,28 @@ footer {
 .commit-heading {
   justify-content: space-between;
 }
+.commit-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.discard-selected {
+  width: 25px;
+  height: 25px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.discard-selected svg {
+  width: 13px;
+  height: 13px;
+}
+.discard-selected:hover:not(:disabled) {
+  color: var(--red);
+  background: var(--red-bg);
+}
+.discard-selected:disabled {
+  opacity: 0.45;
+}
 .generate-button,
 .text-button,
 .suggestion button {

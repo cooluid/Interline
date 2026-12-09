@@ -780,14 +780,16 @@ mockIPC(
       }
       case "pull_branch":
         return operation(command, () => void (branch.behind = 0));
-      case "discard_change":
+      case "discard_changes":
         return operation(command, () => {
-          const base = head(path);
-          if (base === null) {
-            disk.delete(path);
-            removed.add(path);
-          } else disk.set(path, base);
-          delete changes[path];
+          for (const path of input.paths as string[]) {
+            const base = head(path);
+            if (base === null) {
+              disk.delete(path);
+              removed.add(path);
+            } else disk.set(path, base);
+            delete changes[path];
+          }
         });
       case "cancel_operation":
         held?.reject("操作已取消");

@@ -172,14 +172,23 @@
                 <input id="select-all" type="checkbox" />
                 <span id="selected-count"></span>
               </label>
-              <button
-                id="generate-message"
-                type="button"
-                class="generate-button"
-              >
-                <i data-icon="generate"></i
-                ><span id="generate-label">生成说明</span>
-              </button>
+              <div class="commit-tools">
+                <button
+                  id="discard-selected"
+                  type="button"
+                  class="discard-selected"
+                >
+                  <i data-icon="discard"></i>
+                </button>
+                <button
+                  id="generate-message"
+                  type="button"
+                  class="generate-button"
+                >
+                  <i data-icon="generate"></i
+                  ><span id="generate-label">生成说明</span>
+                </button>
+              </div>
             </div>
             <textarea
               id="commit-message"

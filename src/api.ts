@@ -328,8 +328,9 @@ export const api = {
   /** Resolves to false when it gave way to another Git operation. */
   fetchInBackground: (root: string) =>
     invoke<boolean>("fetch_in_background", { root }),
-  discardChange: (root: string, path: string) =>
-    invoke<void>("discard_change", { root, path }),
+  /** Restores files to the last commit; their current copies go to the trash. */
+  discardChanges: (root: string, paths: string[]) =>
+    invoke<void>("discard_changes", { root, paths }),
   cancelOperation: () => invoke<void>("cancel_operation"),
   /** The system's preferred language, such as "zh-Hans-CN". */
   systemLocale: () => invoke<string>("system_locale"),

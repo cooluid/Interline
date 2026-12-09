@@ -427,6 +427,13 @@ setUpAppMenus({
   discardable: (path) => operations.discardableAt(path),
   busy: () => operations.busy,
   discard: (path) => operations.discard(path),
+  changedIn: (folder) =>
+    operations.discardableOf(
+      Object.keys(workspace.snapshot.changes).filter((path) =>
+        path.startsWith(folder + "/"),
+      ),
+    ),
+  discardMany: (paths) => operations.discardMany(paths),
   listsFiles: () => !!workspace.root && workspace.scope !== "history",
   newFile,
   externalEditor: () => editors.current,
@@ -475,6 +482,8 @@ for (const id of ["files", "browse"])
   button(id).onclick = () => run(() => setScope("files"));
 button("save").onclick = () => run(save);
 button("discard").onclick = () => run(() => operations.discard());
+button("discard-selected").onclick = () =>
+  run(() => operations.discardMany(workspace.selected));
 button("pull").onclick = () => run(() => operations.pull());
 button("fetch").onclick = () => run(() => operations.fetch());
 // The tooltip says how long ago the last fetch was, which changes as time passes.

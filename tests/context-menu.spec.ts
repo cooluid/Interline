@@ -81,8 +81,8 @@ test("右键改动里的文件：外部编辑器、访达、拷贝路径和放�
   await menuOf(page, row);
   await choose(page, "放弃改动…");
   await expect
-    .poll(() => lastCall(page, "discard_change"))
-    .toEqual({ root: "/interline-test", path: "large.txt" });
+    .poll(() => lastCall(page, "discard_changes"))
+    .toEqual({ root: "/interline-test", paths: ["large.txt"] });
   expect(await page.evaluate(() => window.fixture.lastPrompt())).toContain(
     "放弃“large.txt”的改动？",
   );
@@ -90,6 +90,40 @@ test("右键改动里的文件：外部编辑器、访达、拷贝路径和放�
   // The open file stays open.
   await expect(page.locator("#filename")).toHaveText("short.txt");
   await expect(page.locator("#document")).toBeVisible();
+});
+
+test("右键文件夹放弃里面所有的改动", async ({ page }) => {
+  await openFixture(page);
+  await page.evaluate(async () => {
+    for (const path of ["feature/a.ts", "feature/deep/b.ts", "other/c.ts"]) {
+      window.fixture.setDisk(path, "new\n");
+      window.fixture.setChange(path, { status: "A", oldPath: null });
+    }
+    window.fixture.setChange("feature/both.ts", { status: "U", oldPath: null });
+    await window.fixture.changed();
+  });
+  await page.getByRole("button", { name: "以树形显示" }).click();
+  const folder = page.locator('#tree .directory[data-path="feature"]');
+  const menu = await menuOf(page, folder);
+  expect(menu[menu.length - 1]).toBe("放弃这个文件夹里的改动…");
+  await choose(page, "放弃这个文件夹里的改动…");
+  await expect
+    .poll(() => lastCall(page, "discard_changes"))
+    .toEqual({
+      root: "/interline-test",
+      paths: ["feature/a.ts", "feature/deep/b.ts"],
+    });
+  expect(await page.evaluate(() => window.fixture.lastPrompt())).toContain(
+    "放弃这 2 个文件的改动？",
+  );
+  await expect(page.locator('#tree [data-path="other/c.ts"]')).toBeVisible();
+  await expect(
+    page.locator('#tree [data-path="feature/both.ts"]'),
+  ).toBeVisible();
+
+  // A folder with nothing that can be discarded has no such entry.
+  const left = await menuOf(page, folder);
+  expect(left).not.toContain("放弃这个文件夹里的改动…");
 });
 
 test("右键打开的文件显示快捷键；删除的文件不能在访达中显示", async ({

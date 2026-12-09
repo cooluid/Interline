@@ -392,6 +392,9 @@ export class View {
     all.indeterminate = chosen > 0 && chosen < total;
     all.disabled = !!operations.running;
     el("selected-count").textContent = t("commit.selected", { chosen, total });
+    const discard = button("discard-selected");
+    discard.disabled = !chosen || busy;
+    label("discard-selected", t("discard.selected", { count: chosen }));
     this.actions.renderAssistant();
     const message = el<HTMLTextAreaElement>("commit-message");
     message.disabled = !!operations.running;

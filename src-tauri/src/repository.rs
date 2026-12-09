@@ -1309,23 +1309,26 @@ fn touches_changes(repo: &Repo, left: &crate::branches::Left) -> Result<bool, St
     }))
 }
 
-/// Restores one changed file to HEAD. The current work-tree copy goes to `trash` first,
-/// so a mistaken discard can be undone from there.
+/// Restores changed files to HEAD. Their current copies go to `trash` first, so a mistaken
+/// discard can be undone from there. Files that lost their changes since they were chosen
+/// are left out.
 pub fn discard(
     repo: &Repo,
-    path: &str,
+    selected: &[String],
     trash: &dyn Fn(&Path) -> io::Result<()>,
 ) -> Result<(), String> {
     let action = tr!("放弃", "Discard");
     let snapshot = workspace::snapshot(repo.root, true)?;
-    let change = snapshot.changes.get(path).ok_or(tr!(
-        "放弃失败：这个文件已经没有改动",
-        "Discard failed: this file no longer has changes"
-    ))?;
-    if change.status == Status::Conflicted {
-        return Err(unresolved(path));
+    if let [path] = selected {
+        if !snapshot.changes.contains_key(path) {
+            return Err(tr!(
+                "放弃失败：这个文件已经没有改动",
+                "Discard failed: this file no longer has changes"
+            )
+            .into());
+        }
     }
-    let paths = expand(&snapshot, &[path.to_owned()])?;
+    let paths = expand(&snapshot, selected)?;
     let mut present = Vec::new();
     for p in &paths {
         let full = workspace::local_path(repo.root, p)?;
@@ -1337,30 +1340,21 @@ pub fn discard(
                 )
                 .into());
             }
-            Ok(_) => present.push(full),
+            Ok(_) => present.push((p.as_str(), full)),
             Err(_) => {}
         }
     }
-    for full in present {
-        trash(&full).map_err(|e| {
-            tr!(
-                format!("无法移到废纸篓：{e}"),
-                format!("Couldn't move to the Trash: {e}")
-            )
-        })?;
+    match present.as_slice() {
+        [] => {}
+        [(_, full)] => trash(full).map_err(trash_failed)?,
+        _ => trash_together(repo.root, &present, trash)?,
     }
     let (mut restore, mut untrack) = (Vec::new(), Vec::new());
-    for p in paths {
-        if repo.succeeds(&["cat-file", "-e", &format!("HEAD:{p}")])? {
-            restore.push(p);
-        } else if repo.succeeds(&[
-            "--literal-pathspecs",
-            "ls-files",
-            "--error-unmatch",
-            "--",
-            &p,
-        ])? {
-            untrack.push(p);
+    for (p, committed) in paths.iter().zip(in_head(repo, &paths)?) {
+        if committed {
+            restore.push(p.clone());
+        } else {
+            untrack.push(p.clone());
         }
     }
     if !restore.is_empty() {
@@ -1377,15 +1371,138 @@ pub fn discard(
         .concat();
         repo.check(action, &args, Some(pathspec(&restore)), &[])?;
     }
+    // New files leave the index too, if they were added to it.
     if !untrack.is_empty() {
         let args = [
-            &["--literal-pathspecs", "rm", "-q", "--cached"][..],
+            &[
+                "--literal-pathspecs",
+                "rm",
+                "-q",
+                "--cached",
+                "--ignore-unmatch",
+            ][..],
             &FROM_STDIN,
         ]
         .concat();
         repo.check(action, &args, Some(pathspec(&untrack)), &[])?;
     }
+    let trashed: Vec<PathBuf> = present.into_iter().map(|(_, full)| full).collect();
+    remove_emptied(repo.root, &trashed);
     Ok(())
+}
+
+fn trash_failed(error: io::Error) -> String {
+    tr!(
+        format!("无法移到废纸篓：{error}"),
+        format!("Couldn't move to the Trash: {error}")
+    )
+}
+
+/// Trashes several files as one folder named after the project, each at its place in the
+/// project. Loose in the Trash, files of the same name would be told apart only by a
+/// number, and where each came from would be lost. When it fails, every file goes back.
+fn trash_together(
+    root: &Path,
+    files: &[(&str, PathBuf)],
+    trash: &dyn Fn(&Path) -> io::Result<()>,
+) -> Result<(), String> {
+    // Gathered inside the project, where moving a file is a rename on the same disk. Should
+    // the app stop midway, the folder shows among the changes instead of hiding in `.git`.
+    let scratch = tempfile::Builder::new()
+        .prefix(".interline-discard-")
+        .tempdir_in(root)
+        .map_err(trash_failed)?;
+    let project = root
+        .file_name()
+        .unwrap_or(OsStr::new("Interline"))
+        .to_string_lossy();
+    let folder = scratch.path().join(tr!(
+        format!("{project} 放弃的改动"),
+        format!("{project} discarded changes")
+    ));
+    let mut moved: Vec<(&Path, PathBuf)> = Vec::new();
+    let mut gather = || -> io::Result<()> {
+        for (path, from) in files {
+            let to = folder.join(path);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::rename(from, &to)?;
+            moved.push((from.as_path(), to));
+        }
+        trash(&folder)
+    };
+    let Err(error) = gather() else {
+        return Ok(());
+    };
+    let mut stuck = false;
+    for (from, to) in moved.iter().rev() {
+        stuck |= std::fs::rename(to, from).is_err();
+    }
+    if stuck {
+        // Removing the scratch folder now would delete them.
+        let kept = scratch.keep();
+        return Err(tr!(
+            format!(
+                "无法移到废纸篓：{error}。有些文件没能放回原处，它们在 {} 里。",
+                kept.display()
+            ),
+            format!(
+                "Couldn't move to the Trash: {error}. Some files couldn't be put back; they are in {}.",
+                kept.display()
+            )
+        ));
+    }
+    Err(trash_failed(error))
+}
+
+/// Which of `paths` the last commit has. One Git process answers for all of them but names
+/// with a line break, which its line-based input can't carry: those take one each.
+fn in_head(repo: &Repo, paths: &[String]) -> Result<Vec<bool>, String> {
+    let lined = |p: &str| p.contains(['\n', '\r']);
+    let mut input = Vec::new();
+    for p in paths.iter().filter(|p| !lined(p.as_str())) {
+        input.extend_from_slice(format!("HEAD:{p}\n").as_bytes());
+    }
+    let mut answers = Vec::new();
+    if !input.is_empty() {
+        // A missing name is echoed back with " missing", never as a bare object type.
+        let out = repo.check(
+            tr!("读取上次提交", "Reading the last commit"),
+            &["cat-file", "--batch-check=%(objecttype)"],
+            Some(input),
+            &[],
+        )?;
+        answers = out
+            .split(|b| *b == b'\n')
+            .map(|line| matches!(line, b"blob" | b"tree" | b"commit" | b"tag"))
+            .collect();
+    }
+    let mut answers = answers.into_iter();
+    paths
+        .iter()
+        .map(|p| {
+            if lined(p.as_str()) {
+                repo.succeeds(&["cat-file", "-e", &format!("HEAD:{p}")])
+            } else {
+                Ok(answers.next().unwrap_or(false))
+            }
+        })
+        .collect()
+}
+
+/// Removes the folders that discarding `trashed` left empty, up to the project's root.
+fn remove_emptied(root: &Path, trashed: &[PathBuf]) {
+    for file in trashed {
+        let mut folder = file.parent();
+        while let Some(dir) = folder.filter(|dir| *dir != root && dir.starts_with(root)) {
+            // Fails, and stops here, unless the folder is empty.
+            if std::fs::remove_dir(dir).is_err() {
+                break;
+            }
+            folder = dir.parent();
+        }
+    }
 }
 
 pub fn move_to_trash(path: &Path) -> io::Result<()> {
@@ -1693,7 +1810,9 @@ mod tests {
         with_repo(&f.root, |r| commit(r, &paths(&["a.txt"]), "Only a")).unwrap();
         assert_eq!(committed(&f.root), "M\ta.txt");
         assert_eq!(status(&f.root), "?? inner/");
-        let error = with_repo(&f.root, |r| discard(r, "inner", &|_: &Path| Ok(())));
+        let error = with_repo(&f.root, |r| {
+            discard(r, &paths(&["inner"]), &|_: &Path| Ok(()))
+        });
         assert!(error.unwrap_err().contains("另一个 Git 仓库"));
     }
 
@@ -2293,8 +2412,14 @@ mod tests {
         git(&f.root, &["add", "a.txt"]);
         write(&f.root, "a.txt", "edited again\n");
         fs::remove_file(f.root.join("gone.txt")).unwrap();
-        with_repo(&f.root, |r| discard(r, "a.txt", &recording_trash(&bin))).unwrap();
-        with_repo(&f.root, |r| discard(r, "gone.txt", &recording_trash(&bin))).unwrap();
+        with_repo(&f.root, |r| {
+            discard(r, &paths(&["a.txt"]), &recording_trash(&bin))
+        })
+        .unwrap();
+        with_repo(&f.root, |r| {
+            discard(r, &paths(&["gone.txt"]), &recording_trash(&bin))
+        })
+        .unwrap();
         assert_eq!(fs::read_to_string(f.root.join("a.txt")).unwrap(), "a\n");
         assert_eq!(
             fs::read_to_string(bin.join("a.txt")).unwrap(),
@@ -2313,7 +2438,10 @@ mod tests {
         git(&f.root, &["add", "staged-new.txt"]);
         git(&f.root, &["mv", "old.txt", "new.txt"]);
         for path in ["untracked.txt", "staged-new.txt", "new.txt"] {
-            with_repo(&f.root, |r| discard(r, path, &recording_trash(&bin))).unwrap();
+            with_repo(&f.root, |r| {
+                discard(r, &paths(&[path]), &recording_trash(&bin))
+            })
+            .unwrap();
         }
         assert_eq!(status(&f.root), "");
         assert!(f.root.join("old.txt").exists());
@@ -2327,12 +2455,111 @@ mod tests {
         let f = repository(&[("a.txt", "a\n")]);
         write(&f.root, "a.txt", "precious\n");
         let refuse = |_: &Path| -> io::Result<()> { Err(io::Error::other("no trash here")) };
-        let error = with_repo(&f.root, |r| discard(r, "a.txt", &refuse)).unwrap_err();
+        let error = with_repo(&f.root, |r| discard(r, &paths(&["a.txt"]), &refuse)).unwrap_err();
         assert!(error.contains("no trash here"));
         assert_eq!(
             fs::read_to_string(f.root.join("a.txt")).unwrap(),
             "precious\n"
         );
+    }
+
+    #[test]
+    fn discards_many_files_as_one_folder_in_the_trash() {
+        let f = repository(&[
+            ("a.txt", "a\n"),
+            ("src/b.txt", "b\n"),
+            ("src/gone.txt", "g\n"),
+            ("old.txt", "o\n"),
+            ("keep.txt", "k\n"),
+        ]);
+        let (_bin_dir, bin) = temp();
+        write(&f.root, "a.txt", "edited\n");
+        write(&f.root, "src/b.txt", "edited\n");
+        fs::remove_file(f.root.join("src/gone.txt")).unwrap();
+        write(&f.root, "feature/new.txt", "n\n");
+        write(&f.root, "feature/deep/staged.txt", "s\n");
+        git(&f.root, &["add", "feature/deep/staged.txt"]);
+        git(&f.root, &["mv", "old.txt", "renamed.txt"]);
+        write(&f.root, "keep.txt", "not chosen\n");
+        let chosen = paths(&[
+            "a.txt",
+            "src/b.txt",
+            "src/gone.txt",
+            "feature/new.txt",
+            "feature/deep/staged.txt",
+            "renamed.txt",
+            // Changed by now: left out.
+            "no-longer-changed.txt",
+        ]);
+        with_repo(&f.root, |r| discard(r, &chosen, &recording_trash(&bin))).unwrap();
+
+        assert_eq!(status(&f.root), "M keep.txt");
+        assert_eq!(fs::read_to_string(f.root.join("a.txt")).unwrap(), "a\n");
+        assert_eq!(
+            fs::read_to_string(f.root.join("src/gone.txt")).unwrap(),
+            "g\n"
+        );
+        assert!(f.root.join("old.txt").exists());
+        // The new files' folders went with them.
+        assert!(!f.root.join("feature").exists());
+        let project = f.root.file_name().unwrap().to_string_lossy();
+        let folder = bin.join(tr!(
+            format!("{project} 放弃的改动"),
+            format!("{project} discarded changes")
+        ));
+        for (path, text) in [
+            ("a.txt", "edited\n"),
+            ("src/b.txt", "edited\n"),
+            ("feature/new.txt", "n\n"),
+            ("feature/deep/staged.txt", "s\n"),
+            ("renamed.txt", "o\n"),
+        ] {
+            assert_eq!(
+                fs::read_to_string(folder.join(path)).unwrap(),
+                text,
+                "{path}"
+            );
+        }
+        assert_eq!(fs::read_dir(&bin).unwrap().count(), 1);
+        // Nothing of the scratch folder is left in the project.
+        let leftovers: Vec<_> = fs::read_dir(&f.root)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".interline"))
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn puts_every_file_back_when_the_trash_fails() {
+        let f = repository(&[("a.txt", "a\n"), ("src/b.txt", "b\n")]);
+        write(&f.root, "a.txt", "precious\n");
+        write(&f.root, "src/b.txt", "precious too\n");
+        write(&f.root, "src/new/c.txt", "new\n");
+        let before = status(&f.root);
+        let refuse = |_: &Path| -> io::Result<()> { Err(io::Error::other("no trash here")) };
+        let chosen = paths(&["a.txt", "src/b.txt", "src/new/c.txt"]);
+        let error = with_repo(&f.root, |r| discard(r, &chosen, &refuse)).unwrap_err();
+        assert!(error.contains("no trash here"), "{error}");
+        assert_eq!(status(&f.root), before);
+        assert_eq!(
+            fs::read_to_string(f.root.join("a.txt")).unwrap(),
+            "precious\n"
+        );
+        assert_eq!(
+            fs::read_to_string(f.root.join("src/new/c.txt")).unwrap(),
+            "new\n"
+        );
+    }
+
+    #[test]
+    fn refuses_files_that_all_lost_their_changes() {
+        let f = repository(&[("a.txt", "a\n")]);
+        let none = |_: &Path| -> io::Result<()> { panic!("nothing to trash") };
+        let error = with_repo(&f.root, |r| discard(r, &paths(&["a.txt", "b.txt"]), &none));
+        assert!(error.is_err());
+        let error = with_repo(&f.root, |r| discard(r, &paths(&["a.txt"]), &none)).unwrap_err();
+        assert!(error.contains("没有改动") || error.contains("no longer has changes"));
     }
 
     /// Touches the real system trash, so it only runs on request:
