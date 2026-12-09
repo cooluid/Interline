@@ -58,6 +58,14 @@ test("应用为一个文件启动时，打开它所在的项目并选中它", as
   );
 });
 
+test("窗口刚启动时访达送来的文件也会打开", async ({ page }) => {
+  await openFixture(page, "?finder=example.txt");
+  await expect(page.locator("#filename")).toHaveText("example.txt");
+  await expect(
+    page.getByRole("treeitem", { name: "example.txt" }),
+  ).toHaveAttribute("aria-selected", "true");
+});
+
 test("设置里设为默认打开方式，也能恢复原来的", async ({ page }) => {
   await openFixture(page);
   const dialog = await generalSettings(page);

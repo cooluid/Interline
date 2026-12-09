@@ -669,8 +669,8 @@ onPreferencesChange((next, previous) => {
 async function start() {
   systemLocale = await api.systemLocale();
   await applyLocale();
-  const role = await api.windowStart();
-  // Events for this window only: each window has its own project.
+  // Events for this window only: each window has its own project. Listened for before the
+  // window asks what to open first: from then on, files from the Finder come as events.
   const current = getCurrentWebviewWindow();
   await current.listen("open-settings", () => run(() => assistant.configure()));
   // After the project this window starts on, so that the two don't open at once.
@@ -704,6 +704,8 @@ async function start() {
       else void api.cancelRestart();
     }
   });
+  // When the app starts for a file from the Finder, this waits for that file's project.
+  const role = await api.windowStart();
   window.addEventListener("focus", () => {
     if (!workspace.project) return;
     queueRefresh();

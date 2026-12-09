@@ -21,7 +21,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, Emitter, EventTarget, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent,
@@ -63,6 +63,9 @@ struct WindowState {
     operation: Mutex<Option<Running>>,
     /// What the window shows first, until its page has asked.
     pending: Mutex<Pending>,
+    /// Wakes the page waiting to start once the Finder's files it waits for have found their
+    /// windows.
+    placed: Condvar,
 }
 
 // Only the macOS app is opened files from the file manager (`RunEvent::Opened`).
@@ -73,9 +76,16 @@ struct Pending {
     open: Option<String>,
     /// A file in it to show, by its path in the project.
     file: Option<String>,
+    /// Requests from the Finder whose project is still being found, that the first window
+    /// waits for before its page starts: the app is starting to open them.
+    awaited: usize,
     /// The page has asked, so what comes later is sent to it as an `open-file` event.
     started: bool,
 }
+
+/// How long the first window waits for the project of a file the app was started to open.
+/// Finding it waits for the login shell's PATH, which gives up after 5 seconds.
+const FINDER_WAIT: Duration = Duration::from_secs(10);
 
 /// A project to show in a window, and maybe a file in it: what the Finder asked to open.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -94,6 +104,31 @@ impl WindowState {
             .ok_or(tr!("项目已切换", "Another project is open now"))?;
         Ok((project.root.clone(), project.git))
     }
+
+    /// Starts the window's page: the project and file it opens first. While the window is held
+    /// for files from the Finder, waits up to `limit` for them to find their windows. What
+    /// comes after goes to the page as `open-file` events.
+    fn start(&self, limit: Duration) -> Result<(Option<String>, Option<String>), String> {
+        let pending = self.pending.lock().map_err(|_| broken_state())?;
+        let (mut pending, _) = self
+            .placed
+            .wait_timeout_while(pending, limit, |pending| pending.awaited > 0)
+            .map_err(|_| broken_state())?;
+        pending.started = true;
+        Ok((pending.open.take(), pending.file.take()))
+    }
+}
+
+/// Where a project and file from the Finder go.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, PartialEq)]
+enum Place {
+    /// A window whose page has started, as an `open-file` event.
+    Send(String),
+    /// A window whose page has not started: it opens them as it starts.
+    Starting(String),
+    /// A new window.
+    New,
 }
 
 /// Every open window's state, by window label.
@@ -101,6 +136,9 @@ impl WindowState {
 struct Session {
     windows: Mutex<HashMap<String, Arc<WindowState>>>,
     opened_windows: AtomicUsize,
+    /// The app has finished launching, and made its first window.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    launched: AtomicBool,
 }
 
 impl Session {
@@ -168,6 +206,63 @@ impl Session {
             .map(|(label, _)| label.clone())
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// Holds the first window for files the Finder has just asked to open, while their project
+    /// is being found: its page waits for them instead of reopening the last project. macOS
+    /// asks while the app is still launching, before that window exists, and finding the
+    /// project can take longer than the page takes to start. `coming`: the first window exists
+    /// or is about to. Only a window whose page has not started is held; true when it was.
+    fn hold(&self, coming: bool) -> bool {
+        if !coming {
+            return false;
+        }
+        let Ok(window) = self.window(MAIN_WINDOW) else {
+            return false;
+        };
+        let Ok(mut pending) = window.pending.lock() else {
+            return false;
+        };
+        if pending.started {
+            return false;
+        }
+        pending.awaited += 1;
+        true
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// Lets the first window start once the files it was held for have found their windows,
+    /// or could not be opened.
+    fn release(&self) {
+        let window = self
+            .windows
+            .lock()
+            .ok()
+            .and_then(|windows| windows.get(MAIN_WINDOW).cloned());
+        if let Some(window) = window {
+            if let Ok(mut pending) = window.pending.lock() {
+                pending.awaited = pending.awaited.saturating_sub(1);
+            }
+            window.placed.notify_all();
+        }
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// Where a project and file from the Finder go: the window with that project open, one
+    /// about to start on it, the first window while the app starts for them, an empty window
+    /// (`focused` first), or else a new one.
+    fn place(&self, request: &OpenRequest, focused: Option<String>) -> Place {
+        if let Some(label) = self.showing(Path::new(&request.root), "") {
+            return Place::Send(label);
+        }
+        if let Some(label) = self.waiting(request) {
+            return Place::Starting(label);
+        }
+        match self.empty(focused) {
+            Some(label) => Place::Send(label),
+            None => Place::New,
+        }
+    }
+
     /// Drops a closed window's project, which stops watching its files.
     fn forget(&self, label: &str) {
         if let Ok(mut windows) = self.windows.lock() {
@@ -209,7 +304,7 @@ fn open_window(
         .map_err(|_| broken_state())? = Pending {
         open: path,
         file,
-        started: false,
+        ..Pending::default()
     };
     let mut config = app
         .config()
@@ -407,22 +502,27 @@ struct WindowStart {
     file: Option<String>,
 }
 
+/// The first window started to open a file from the Finder waits here until that file's
+/// project is known.
 #[tauri::command]
-fn window_start(window: tauri::Window, state: State<'_, Session>) -> Result<WindowStart, String> {
+async fn window_start(
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<WindowStart, String> {
     let window_state = state.window(window.label())?;
-    let mut pending = window_state.pending.lock().map_err(|_| broken_state())?;
-    pending.started = true;
+    let (open, file) = blocking(move || window_state.start(FINDER_WAIT)).await?;
     Ok(WindowStart {
         main: window.label() == MAIN_WINDOW,
-        open: pending.open.take(),
-        file: pending.file.take(),
+        open,
+        file,
     })
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 /// Opens what the Finder asked for. Files of one project open in one window, showing the
-/// last of them, since a window shows one file at a time.
-async fn open_from_finder(app: AppHandle, paths: Vec<PathBuf>) {
+/// last of them, since a window shows one file at a time. `held`: the first window waits for
+/// them (`Session::hold`).
+async fn open_from_finder(app: AppHandle, paths: Vec<PathBuf>, held: bool) {
     let mut requests: Vec<OpenRequest> = Vec::new();
     for path in paths {
         let Ok(Ok((root, file))) =
@@ -438,29 +538,23 @@ async fn open_from_finder(app: AppHandle, paths: Vec<PathBuf>) {
     for request in requests {
         let _ = deliver(&app, &session, request);
     }
+    if held {
+        session.release();
+    }
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-/// Sends a project and file to the window that should show them: the one with that project
-/// open, one about to start on it, the first window while the app starts for them, an empty
-/// window, or else a new one.
+/// Sends a project and file to the window that should show them (`Session::place`).
 fn deliver(app: &AppHandle, session: &Session, request: OpenRequest) -> Result<(), String> {
-    if let Some(label) = session.showing(Path::new(&request.root), "") {
-        return send(app, &label, &request);
-    }
-    if app.get_webview_window(MAIN_WINDOW).is_some() {
-        // Its page may not have asked for anything yet.
-        session.window(MAIN_WINDOW)?;
-    }
-    if let Some(label) = session.waiting(&request) {
-        show_window(app, &label);
-        return Ok(());
-    }
     let focused = focused_window(app).map(|window| window.label().to_owned());
-    if let Some(label) = session.empty(focused) {
-        return send(app, &label, &request);
+    match session.place(&request, focused) {
+        Place::Send(label) => send(app, &label, &request),
+        Place::Starting(label) => {
+            show_window(app, &label);
+            Ok(())
+        }
+        Place::New => open_window(app, session, Some(request.root), request.file),
     }
-    open_window(app, session, Some(request.root), request.file)
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -957,15 +1051,28 @@ fn main() {
             }
             // The windows closed to restart into an update that is already installed.
             RunEvent::Exit if app.state::<update::Updates>().restarting() => app.restart(),
+            // Setup has made the first window.
+            #[cfg(target_os = "macos")]
+            RunEvent::Ready => app
+                .state::<Session>()
+                .launched
+                .store(true, Ordering::Relaxed),
             // A file or folder opened from the Finder: as a double click, or dropped on the
-            // Dock icon.
+            // Dock icon. When the Finder starts the app for it, this comes before `Ready`, so
+            // before the first window exists; finding its project takes a while longer. The
+            // first window is held for it now, so that it opens the file instead of the last
+            // project and the file does not get a window of its own.
             #[cfg(target_os = "macos")]
             RunEvent::Opened { urls } => {
                 let paths = urls
                     .into_iter()
                     .filter_map(|url| url.to_file_path().ok())
                     .collect();
-                tauri::async_runtime::spawn(open_from_finder(app.clone(), paths));
+                let session = app.state::<Session>();
+                let coming = !session.launched.load(Ordering::Relaxed)
+                    || app.get_webview_window(MAIN_WINDOW).is_some();
+                let held = session.hold(coming);
+                tauri::async_runtime::spawn(open_from_finder(app.clone(), paths, held));
             }
             _ => {}
         });
@@ -1015,7 +1122,7 @@ mod tests {
             file: Some("a.txt".into()),
         };
         // The app starts for a file: the first window opens it instead of the last project.
-        session.window(MAIN_WINDOW).unwrap();
+        assert!(session.hold(true));
         assert_eq!(
             session.waiting(&request("/one")).as_deref(),
             Some(MAIN_WINDOW)
@@ -1046,6 +1153,71 @@ mod tests {
             session.empty(Some("window-1".into())).as_deref(),
             Some(MAIN_WINDOW)
         );
+    }
+
+    #[test]
+    fn the_app_started_for_a_file_shows_it_in_its_first_window_only() {
+        let request = |root: &str| OpenRequest {
+            root: root.into(),
+            file: Some("app.js".into()),
+        };
+        let opened = (Some("/one".to_owned()), Some("app.js".to_owned()));
+        let limit = Duration::from_secs(10);
+
+        // macOS asks for the file before the app has finished launching, so before its first
+        // window exists, and the file's project is found later. It goes to that window all the
+        // same, not to a window of its own.
+        let session = Session::default();
+        assert!(session.hold(true));
+        assert_eq!(
+            session.place(&request("/one"), None),
+            Place::Starting(MAIN_WINDOW.into())
+        );
+        session.release();
+        let main = session.window(MAIN_WINDOW).unwrap();
+        assert_eq!(main.start(limit).unwrap(), opened);
+
+        // Finding the project waits for the login shell's PATH, so the page may start first:
+        // it waits for the file instead of reopening the last project.
+        let session = Session::default();
+        assert!(session.hold(true));
+        let main = session.window(MAIN_WINDOW).unwrap();
+        let page = std::thread::spawn(move || main.start(limit).unwrap());
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!page.is_finished());
+        assert_eq!(
+            session.place(&request("/one"), None),
+            Place::Starting(MAIN_WINDOW.into())
+        );
+        session.release();
+        assert_eq!(page.join().unwrap(), opened);
+
+        // Once the page has started, files are not held for it: they go to it while it has no
+        // project, then to the window that has theirs open, or else to a new window.
+        assert!(!session.hold(true));
+        assert_eq!(
+            session.place(&request("/two"), Some(MAIN_WINDOW.into())),
+            Place::Send(MAIN_WINDOW.into())
+        );
+        let folder = tempfile::tempdir().unwrap();
+        open(&session, MAIN_WINDOW, folder.path());
+        assert_eq!(
+            session.place(&request(&folder.path().to_string_lossy()), None),
+            Place::Send(MAIN_WINDOW.into())
+        );
+        assert_eq!(session.place(&request("/two"), None), Place::New);
+
+        // A file that can't be opened lets the first window go on to the last project.
+        let session = Session::default();
+        assert!(session.hold(true));
+        session.release();
+        let main = session.window(MAIN_WINDOW).unwrap();
+        assert_eq!(main.start(limit).unwrap(), (None, None));
+
+        // A first window that was closed is not held: the app has others.
+        let session = Session::default();
+        assert!(!session.hold(false));
+        assert_eq!(session.place(&request("/one"), None), Place::New);
     }
 
     #[test]

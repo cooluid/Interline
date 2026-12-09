@@ -510,6 +510,10 @@ mockIPC(
         return operation(command, () => {}).then(() => "调整所选文件");
       }
       case "window_start":
+        // `?finder=`: the Finder opens a file of the project in this window as soon as its
+        // page has started, as when a file is double-clicked while the window opens.
+        if (options.has("finder"))
+          void emit("open-file", { root, file: options.get("finder") });
         // `?second` is a window other than the first; `?open=` one opened on a project,
         // and `&file=` a file to show in it, as when the Finder starts the app for a file.
         return {
