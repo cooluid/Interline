@@ -425,7 +425,11 @@ test("勾选的改动可以一起放弃，确认时列出文件并说明去向",
   expect(question).toContain("· feature/a.ts");
   expect(question).toContain("其中 2 个新文件会被删除。");
   expect(question).toContain("1 个已删除的文件会恢复。");
-  expect(question).toContain("一起放进废纸篓里的一个文件夹");
+  // The system's trash, by the name the platform gives it.
+  const mac = await page.evaluate(() => navigator.platform.includes("Mac"));
+  expect(question).toContain(
+    `一起放进${mac ? "废纸篓" : "回收站"}里的一个文件夹`,
+  );
   expect(question).not.toContain("both.txt");
   expect(await fixture(page).last("discard_changes")).toBeUndefined();
 
