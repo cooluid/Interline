@@ -16,6 +16,15 @@ import {
 } from "./editor";
 
 export type DocumentMode = "edit" | "diff";
+
+/** Replaces the view's state without running measure requests left by the previous state. */
+function replaceState(view: EditorView, state: EditorState) {
+  // @codemirror/view 6.44.2 keeps those requests, which can restart measurement forever on
+  // WebKit. This is the one-line fix upstream released in 6.44.3.
+  (view as unknown as { measureRequests: unknown[] }).measureRequests = [];
+  view.setState(state);
+}
+
 type Page = {
   state: EditorState;
   scroll?: ReturnType<EditorView["scrollSnapshot"]>;
@@ -122,7 +131,7 @@ export class DocumentEditor {
       }).state;
     }
     this.active = next;
-    this.view.setState(next.state);
+    replaceState(this.view, next.state);
     this.view.dispatch({ effects: scroll });
   }
 
@@ -145,7 +154,7 @@ export class DocumentEditor {
       ),
       annotations: Transaction.addToHistory.of(false),
     }).state;
-    this.view.setState(this.active.state);
+    replaceState(this.view, this.active.state);
     this.view.scrollDOM.scrollTo(scrollLeft, scrollTop);
   }
 

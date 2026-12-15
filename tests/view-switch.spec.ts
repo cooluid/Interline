@@ -145,3 +145,42 @@ test("切到全部文件立即切换，旧列表先显示，新列表读到后�
   await page.evaluate(() => window.fixture.finishHeld());
   await expect(page.locator('[data-path="later.txt"]')).toBeVisible();
 });
+
+test("切换视图后不再运行旧视图的测量请求", async ({ page }) => {
+  const reads = await page.evaluate(async () => {
+    const url = "/src/document-editor.ts";
+    const { DocumentEditor }: typeof import("../src/document-editor") =
+      await import(url);
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const editor = new DocumentEditor(
+      parent,
+      [],
+      "one\ntwo\n",
+      "edit",
+      "one\ntwo\n",
+      () => {},
+    );
+    // TypeScript 的 private 在运行时仍是普通属性，这里直接检查 CodeMirror 的队列。
+    const view = Reflect.get(
+      editor,
+      "view",
+    ) as import("@codemirror/view").EditorView;
+    let count = 0;
+    const request = {
+      read() {
+        count++;
+        // 限制次数，避免在旧版上测试自身形成无限测量循环。
+        if (count < 4) view.requestMeasure(request);
+      },
+      write() {},
+    };
+    view.requestMeasure(request);
+    editor.show("diff", "one\ntwo\n");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    editor.destroy();
+    parent.remove();
+    return count;
+  });
+  expect(reads).toBe(0);
+});
