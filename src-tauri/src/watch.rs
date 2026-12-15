@@ -1,3 +1,4 @@
+use crate::vcs::Repository;
 use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashSet;
@@ -12,16 +13,24 @@ use std::time::{Duration, Instant};
 const QUIET: Duration = Duration::from_millis(100);
 /// A steady stream of events still produces a report at least this often.
 const LONGEST_BATCH: Duration = Duration::from_millis(500);
-const SKIPPED: [&str; 3] = ["node_modules", "target", ".svn"];
 /// Batches touching more paths than this are reported without asking Git about them.
 const MOST_CHECKED: usize = 5000;
 /// Folders of one batch that are checked for tracked files; more are reported unchecked.
 const MOST_SPECS: usize = 500;
 
+// A working copy may version build output. Only its own ignore rules apply.
+fn skipped(name: &str, svn: bool) -> bool {
+    if svn {
+        matches!(name, ".svn" | ".git")
+    } else {
+        matches!(name, ".svn" | "node_modules" | "target")
+    }
+}
+
 /// Whether a change at this project-relative path can affect what the interface shows.
-pub fn relevant(relative: &Path) -> bool {
+fn relevant(relative: &Path, svn: bool) -> bool {
     let mut parts = relative.components();
-    if parts.next().is_some_and(|p| p.as_os_str() == ".git") {
+    if !svn && parts.next().is_some_and(|p| p.as_os_str() == ".git") {
         let remaining = parts.as_path();
         return remaining == Path::new("index")
             || remaining == Path::new("HEAD")
@@ -29,7 +38,7 @@ pub fn relevant(relative: &Path) -> bool {
     }
     !relative
         .components()
-        .any(|p| p.as_os_str().to_str().is_some_and(|s| SKIPPED.contains(&s)))
+        .any(|p| p.as_os_str().to_str().is_some_and(|s| skipped(s, svn)))
 }
 
 /// Watches a project until dropped.
@@ -42,25 +51,30 @@ struct State {
     watcher: RecommendedWatcher,
     /// Set when each directory is watched on its own instead of one recursive watch.
     per_directory: Option<HashSet<PathBuf>>,
+    /// A Subversion working copy, whose `.svn` folder is watched for its database.
+    svn: bool,
 }
 
 impl ProjectWatcher {
     /// `per_directory` avoids watching ignored trees such as `node_modules`, which matters where
     /// every watched directory costs a kernel watch (inotify on Linux).
-    /// In a Git repository (`git`), changes only to paths Git ignores, such as a build's
-    /// output, are not reported.
+    /// In a repository, changes only to paths it ignores, such as a build's output, are not
+    /// reported. In a Subversion working copy, its database changing is: svn run in a terminal
+    /// changes what is versioned there.
     pub fn start(
         root: PathBuf,
         per_directory: bool,
-        git: bool,
+        repository: Option<Repository>,
         on_change: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
         let (sender, events) = mpsc::channel();
         let watcher = notify::recommended_watcher(sender).map_err(failed)?;
+        let svn = matches!(repository, Some(Repository::Svn(_)));
         let mut state = State {
             root: root.clone(),
             watcher,
             per_directory: per_directory.then(HashSet::new),
+            svn,
         };
         if per_directory {
             state.watch_tree(&root);
@@ -74,7 +88,7 @@ impl ProjectWatcher {
         // The thread only holds a weak reference: dropping the watcher closes the channel and
         // ends the thread.
         let weak = Arc::downgrade(&state);
-        std::thread::spawn(move || deliver(events, weak, root, git, on_change));
+        std::thread::spawn(move || deliver(events, weak, root, repository, on_change));
         Ok(Self { _state: state })
     }
 }
@@ -90,17 +104,18 @@ fn deliver(
     events: Receiver<notify::Result<Event>>,
     state: Weak<Mutex<State>>,
     root: PathBuf,
-    git: bool,
+    repository: Option<Repository>,
     on_change: impl Fn(),
 ) {
+    let svn = matches!(repository, Some(Repository::Svn(_)));
     while let Ok(first) = events.recv() {
         let started = Instant::now();
         let mut batch = Batch::default();
-        batch.add(handle(first, &state, &root));
+        batch.add(handle(first, &state, &root, svn));
         loop {
             let left = LONGEST_BATCH.saturating_sub(started.elapsed());
             match events.recv_timeout(QUIET.min(left)) {
-                Ok(next) => batch.add(handle(next, &state, &root)),
+                Ok(next) => batch.add(handle(next, &state, &root, svn)),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -108,11 +123,21 @@ fn deliver(
                 break;
             }
         }
-        let report =
-            batch.always || (!batch.paths.is_empty() && !(git && all_ignored(&root, &batch.paths)));
+        let report = batch.always
+            || (!batch.paths.is_empty() && !ignored(&root, repository.as_ref(), &batch.paths));
         if report {
             on_change();
         }
+    }
+}
+
+/// Whether the repository ignores every one of `paths`.
+fn ignored(root: &Path, repository: Option<&Repository>, paths: &HashSet<PathBuf>) -> bool {
+    match repository {
+        Some(Repository::Git) => all_ignored(root, paths),
+        // As of the last status: a path ignored since is reported once, and skipped after.
+        Some(Repository::Svn(wc)) => wc.skips(paths.iter().map(PathBuf::as_path)),
+        None => false,
     }
 }
 
@@ -255,8 +280,14 @@ fn git_with_input(root: &Path, args: &[&str], input: Vec<u8>) -> Option<Vec<u8>>
     matches!(status.code(), Some(0 | 1)).then_some(output)
 }
 
-/// Says what an event means, and keeps per-directory watches up to date.
-fn handle(event: notify::Result<Event>, state: &Weak<Mutex<State>>, root: &Path) -> Relevance {
+/// Says what an event means, and keeps per-directory watches up to date. `svn`: the project
+/// is a Subversion working copy.
+fn handle(
+    event: notify::Result<Event>,
+    state: &Weak<Mutex<State>>,
+    root: &Path,
+    svn: bool,
+) -> Relevance {
     let Ok(event) = event else {
         // Lost or failed events leave the view possibly stale, so refresh it.
         return Relevance::Always;
@@ -269,10 +300,11 @@ fn handle(event: notify::Result<Event>, state: &Weak<Mutex<State>>, root: &Path)
             event.kind,
             EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)) | EventKind::Any
         );
-    let ignore_rules = event
-        .paths
-        .iter()
-        .any(|p| p.file_name().is_some_and(|n| n == ".gitignore"));
+    let ignore_rules = !svn
+        && event
+            .paths
+            .iter()
+            .any(|p| p.file_name().is_some_and(|n| n == ".gitignore"));
     if structural || ignore_rules {
         if let Some(state) = state.upgrade() {
             if let Ok(mut state) = state.lock() {
@@ -300,7 +332,10 @@ fn handle(event: notify::Result<Event>, state: &Weak<Mutex<State>>, root: &Path)
         .iter()
         .filter_map(|p| Some((p, p.strip_prefix(root).ok()?)))
     {
-        if !relevant(relative) || (content_changed && path.is_dir()) {
+        if svn && relative == Path::new(".svn/wc.db") {
+            return Relevance::Always;
+        }
+        if !relevant(relative, svn) || (content_changed && path.is_dir()) {
             continue;
         }
         if relative.starts_with(".git") || relative.as_os_str().is_empty() {
@@ -334,7 +369,7 @@ impl State {
         if self.per_directory.is_none() {
             return;
         }
-        for dir in directories(&self.root, start) {
+        for dir in directories(&self.root, start, self.svn) {
             self.watch_dir(&dir);
         }
         if start == self.root {
@@ -342,6 +377,9 @@ impl State {
             if git.is_dir() {
                 self.watch_dir(&git);
                 self.watch_refs(&git.join("refs"));
+            }
+            if self.svn {
+                self.watch_dir(&self.root.join(".svn"));
             }
         }
     }
@@ -367,7 +405,11 @@ impl State {
         let Ok(relative) = path.strip_prefix(&self.root) else {
             return;
         };
-        if relative.starts_with(".git/refs") {
+        if self.svn {
+            if relevant(relative, true) {
+                self.watch_tree(path);
+            }
+        } else if relative.starts_with(".git/refs") {
             self.watch_refs(path);
         } else if !relative.starts_with(".git") && included(&self.root, path) {
             self.watch_tree(path);
@@ -375,24 +417,30 @@ impl State {
     }
 }
 
-fn walker(root: &Path, start: &Path) -> ignore::WalkBuilder {
+fn walker(root: &Path, start: &Path, svn: bool) -> ignore::WalkBuilder {
     let mut builder = ignore::WalkBuilder::new(start);
     // Match what Git reports: hidden directories count, `.ignore` files do not.
     builder.hidden(false).ignore(false).require_git(false);
+    if svn {
+        builder
+            .git_ignore(false)
+            .git_global(false)
+            .git_exclude(false);
+    }
     let skip_git = root.join(".git");
     builder.filter_entry(move |entry| {
         entry.path() != skip_git
             && !entry
                 .file_name()
                 .to_str()
-                .is_some_and(|name| SKIPPED.contains(&name))
+                .is_some_and(|name| skipped(name, svn))
     });
     builder
 }
 
 /// Directories at or below `start` that are neither ignored nor skipped.
-fn directories(root: &Path, start: &Path) -> Vec<PathBuf> {
-    walker(root, start)
+fn directories(root: &Path, start: &Path, svn: bool) -> Vec<PathBuf> {
+    walker(root, start, svn)
         .build()
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_some_and(|t| t.is_dir()))
@@ -414,7 +462,7 @@ fn listed_by_parent(root: &Path, dir: &Path) -> bool {
     let Some(parent) = dir.parent() else {
         return false;
     };
-    walker(root, parent)
+    walker(root, parent, false)
         .max_depth(Some(1))
         .build()
         .filter_map(Result::ok)
@@ -445,19 +493,19 @@ mod tests {
 
     #[test]
     fn filters_irrelevant_paths() {
-        assert!(relevant(Path::new("src/main.rs")));
-        assert!(relevant(Path::new(".git/index")));
-        assert!(relevant(Path::new(".git/HEAD")));
-        assert!(relevant(Path::new(".git/refs/heads/main")));
-        assert!(!relevant(Path::new(".git/objects/ab/cdef")));
-        assert!(!relevant(Path::new("web/node_modules/pkg/index.js")));
-        assert!(!relevant(Path::new("target/debug/app")));
+        assert!(relevant(Path::new("src/main.rs"), false));
+        assert!(relevant(Path::new(".git/index"), false));
+        assert!(relevant(Path::new(".git/HEAD"), false));
+        assert!(relevant(Path::new(".git/refs/heads/main"), false));
+        assert!(!relevant(Path::new(".git/objects/ab/cdef"), false));
+        assert!(!relevant(Path::new("web/node_modules/pkg/index.js"), false));
+        assert!(!relevant(Path::new("target/debug/app"), false));
     }
 
     #[test]
     fn lists_only_directories_git_would_show() {
         let (_dir, root) = project();
-        let mut found: Vec<_> = directories(&root, &root)
+        let mut found: Vec<_> = directories(&root, &root, false)
             .into_iter()
             .map(|p| p.strip_prefix(&root).unwrap().to_owned())
             .collect();
@@ -470,6 +518,17 @@ mod tests {
         assert!(included(&root, &root.join("src/ui")));
         assert!(!included(&root, &root.join("build/out")));
         assert!(!included(&root, &root.join("node_modules")));
+    }
+
+    #[test]
+    fn svn_watches_versioned_paths_regardless_of_gitignore() {
+        let (_dir, root) = project();
+        fs::create_dir_all(root.join(".svn/pristine")).unwrap();
+        let watched = directories(&root, &root, true);
+        assert!(watched.contains(&root.join("build/out")));
+        assert!(watched.contains(&root.join("node_modules/pkg")));
+        assert!(!watched.contains(&root.join(".svn/pristine")));
+        assert!(relevant(Path::new("target/debug/app"), true));
     }
 
     fn wait_for(changes: &Receiver<()>, what: &str) {
@@ -485,11 +544,20 @@ mod tests {
     }
 
     fn start_in(root: &Path, per_directory: bool, git: bool) -> (ProjectWatcher, Receiver<()>) {
+        start_with(root, per_directory, git.then_some(Repository::Git))
+    }
+
+    fn start_with(
+        root: &Path,
+        per_directory: bool,
+        repository: Option<Repository>,
+    ) -> (ProjectWatcher, Receiver<()>) {
         let (sender, changes): (Sender<()>, _) = mpsc::channel();
-        let watcher = ProjectWatcher::start(root.to_owned(), per_directory, git, move || {
-            let _ = sender.send(());
-        })
-        .unwrap();
+        let watcher =
+            ProjectWatcher::start(root.to_owned(), per_directory, repository, move || {
+                let _ = sender.send(());
+            })
+            .unwrap();
         // Some backends need a moment before the first events arrive.
         std::thread::sleep(Duration::from_millis(300));
         (watcher, changes)

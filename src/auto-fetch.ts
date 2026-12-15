@@ -9,9 +9,9 @@ export const FETCH_PERIOD = 5 * 60_000;
 const TICK = 60_000;
 
 /** Whether the branch has a remote to fetch from: its upstream's, or one to publish to. */
-export function canFetch(snapshot: Snapshot, git: boolean) {
+export function canFetch(snapshot: Snapshot, remotes: boolean) {
   const { upstream, publication } = snapshot;
-  return git && (!!upstream || (!!publication && "remote" in publication));
+  return remotes && (!!upstream || (!!publication && "remote" in publication));
 }
 
 export interface AutoFetchHost {
@@ -55,7 +55,7 @@ export class AutoFetch {
       this.operations.busy ||
       !preferences().autoFetch ||
       document.visibilityState === "hidden" ||
-      !canFetch(workspace.snapshot, !!workspace.project?.git)
+      !canFetch(workspace.snapshot, workspace.abilities.remotes)
     )
       return;
     const last = Math.max(this.lastTried, workspace.snapshot.fetchedAt ?? 0);

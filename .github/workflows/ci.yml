@@ -55,7 +55,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev subversion
+      # The SVN tests run against local repositories made with svnadmin; they skip themselves
+      # where svn isn't installed.
+      - name: Install Subversion (macOS)
+        if: runner.os == 'macOS'
+        run: brew install subversion
+      - name: Install Subversion (Windows)
+        if: runner.os == 'Windows'
+        # Interline also looks for svn in SlikSvn's folder, so PATH needn't change. Should
+        # the package be unavailable, the SVN tests skip rather than fail the job.
+        continue-on-error: true
+        run: choco install sliksvn --no-progress -y
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt

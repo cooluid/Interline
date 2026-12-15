@@ -13,6 +13,19 @@ pub fn get() -> &'static OsStr {
     PATH.get_or_init(build)
 }
 
+/// Whether the macOS developer tools are installed. Without them, the `git` and `svn` in
+/// `/usr/bin` are stubs that offer to install them.
+pub fn developer_tools() -> bool {
+    static INSTALLED: OnceLock<bool> = OnceLock::new();
+    *INSTALLED.get_or_init(|| {
+        cfg!(target_os = "macos")
+            && std::process::Command::new("/usr/bin/xcode-select")
+                .arg("-p")
+                .output()
+                .is_ok_and(|out| out.status.success())
+    })
+}
+
 /// Works out the search path in the background, so opening the first project need not wait
 /// for the login shell.
 pub fn prepare() {

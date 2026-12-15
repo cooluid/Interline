@@ -52,6 +52,7 @@ export interface FileInfo {
   baseSize: number | null;
   /** Text too large to open, rather than a file that is not text. */
   tooLarge: boolean;
+  limitMb?: number;
   /** A file as of a past commit: nothing to show in the Finder. */
   inCommit?: boolean;
   /** A copy is kept by Git LFS and not on this machine; its size is as LFS records it. */
@@ -148,7 +149,7 @@ export class FileInfoView {
     reason.textContent = !info.exists
       ? t(info.inCommit ? "info.inCommit.deleted" : "info.deleted")
       : info.tooLarge
-        ? t("info.tooLarge", { size: TEXT_LIMIT_MB })
+        ? t("info.tooLarge", { size: info.limitMb ?? TEXT_LIMIT_MB })
         : t("info.binary");
     inner.append(reason);
 

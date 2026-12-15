@@ -40,6 +40,20 @@ export const en: Record<keyof typeof zh, Message> = {
   "scope.history": "History",
   "scope.search": "Search",
   "time.justNow": "just now",
+  "large.title": "Paged diff · Read only",
+  "large.count": "{count} segments",
+  "large.find": "Filter segments and context",
+  "large.major": "Large edits",
+  "large.majorHint":
+    "Show segments with at least 128 changed bytes on either side",
+  "large.expand": "More context",
+  "large.prev": "Previous page",
+  "large.next": "Next page",
+  "large.jump": "Go to page",
+  "large.position": "Browse diff pages",
+  "large.none": "No matching segments",
+  "large.same": "The two versions are identical",
+  "large.offset": "UTF-8 byte offset, starting at 0",
   "history.label": "Commit history",
   "history.empty": "No commits yet",
   "history.loading": "Reading the history…",
@@ -64,6 +78,69 @@ export const en: Record<keyof typeof zh, Message> = {
     "Has unresolved conflicts. Resolve them in a terminal before committing.",
   "tree.refuse.nested":
     "Another Git repository; it is not committed with this project",
+  "tree.refuse.nested.svn":
+    "Another working copy or an external; it is not committed with this project",
+  "history.previous": "Compared with",
+  "operation.property": "Editing properties…",
+  "operation.resolve": "Resolving conflict…",
+  "closeBlocked.property":
+    "Wait for the property edit to finish before closing.",
+  "closeBlocked.resolve":
+    "Wait for conflict resolution to finish before closing.",
+  "draft.resolve.question": "Save edits to “{name}” before resolving?",
+  "draft.resolve.ok": "Save and Continue",
+  "svn.openChild": "Open SVN Working Copy in New Window",
+  "svn.folderHint": "Right-click to open this SVN working copy separately.",
+  "svn.properties": "Directory Properties",
+  "svn.folder": "Project-relative path",
+  "svn.load": "Load",
+  "svn.name": "Property name",
+  "svn.base": "Original · BASE",
+  "svn.localValue": "Working copy",
+  "svn.add": "＋ New Property",
+  "svn.delete": "Delete Property",
+  "svn.restore": "Restore Original",
+  "svn.apply": "Save to Working Copy",
+  "svn.note": "Select the directory in Changes to commit saved properties.",
+  "svn.missing": "Not set",
+  "svn.binary": "Binary properties are read-only.",
+  "svn.duplicate": "This property already exists. Select it on the left.",
+  "svn.revertQuestion":
+    "Discard property edits on “{path}”? Files inside will stay unchanged.",
+  "svn.revertMany":
+    "This restores properties on {count} folders without reverting their contents.",
+  "svn.conflict": "Resolve this SVN conflict before committing.",
+  "svn.resolve": "Resolve Conflict",
+  "svn.mine": "Local · compared with base",
+  "svn.theirs": "Incoming · compared with base",
+  "svn.result": "Merge result",
+  "svn.method": "Resolution",
+  "svn.useMine": "Use Local",
+  "svn.useTheirs": "Use Incoming",
+  "svn.both": "Keep Both",
+  "svn.next": "Next · {count} left",
+  "svn.merge": "Save merged result",
+  "svn.fullMine": "Use entire local version",
+  "svn.fullTheirs": "Use entire incoming version",
+  "svn.working": "Keep current working copy",
+  "svn.confirm": "Mark Resolved",
+  "svn.unmerged": "Remove the remaining conflict markers first.",
+  "svn.warning": "Replaces the entire conflicted item, including merged edits.",
+  "svn.resolved": "Review the result in Changes before committing.",
+  "svn.nontext":
+    "No text comparison is available. Choose which version to keep.",
+  "svn.tree":
+    "Tree conflict · {operation} / {action} / {reason}. Check the structure on disk before marking it resolved.",
+  "svn.propsConflict":
+    "Property conflict. Keeping the working copy accepts its current properties.",
+  "svn.drop": "Discard unsaved edits in this dialog?",
+  "svn.dropOK": "Discard Edits",
+  "svn.loading": "Loading…",
+  "svn.items": "Commit {count} Items to Server",
+  "tree.unversionedTruncated":
+    "Too many changes to list all unversioned files.",
+  "tree.group":
+    "Versioned files in “{folder}” are committed or discarded together.",
   "tree.refuse.none": "Nothing here can be committed",
   "tree.newFile": "New file name",
   "newFile.emptyPart": "Put a name before and after each /",
@@ -78,12 +155,17 @@ export const en: Record<keyof typeof zh, Message> = {
   "change.R": "Renamed",
   "change.U": "Conflict",
   "change.N": "Nested repository",
+  "change.unversioned": "Unversioned",
+  "change.unversionedHint":
+    "Not under version control yet. Select it to add it to version control (svn add) as it is committed",
 
   // Commit panel
   "commit.selected": "{chosen} of {total} selected",
   "commit.label": "Commit message",
   "commit.placeholder": "Commit message ({key} to commit)",
   "commit.button": "Commit",
+  "commit.server": ({ count }) =>
+    `Commit ${plural(count, "File", "Files")} to Server`,
   "commit.files": ({ count }) => `Commit ${plural(count, "File", "Files")}`,
   "assistant.generate": "Generate",
   "assistant.generating": "Generating…",
@@ -120,6 +202,9 @@ export const en: Record<keyof typeof zh, Message> = {
   "push.to": ({ upstream, count }) =>
     `Push ${plural(count, "commit", "commits")} to ${upstream}`,
   "push.nothing": "Push: no commits to push",
+  update: "Update",
+  "update.title": "Update the working copy from the server (svn update)",
+  "workingCopy.title": "SVN working copy: {url}\nRevision r{revision}",
 
   // Main area
   "welcome.text": "Open a local folder to review changes or edit files.",
@@ -133,6 +218,8 @@ export const en: Record<keyof typeof zh, Message> = {
   "conflict.reload": "Reload",
   "note.nested":
     "This is another Git repository and is not committed with this project. Add it as a submodule in a terminal, or commit in its own repository.",
+  "note.nested.svn":
+    "This is another working copy or an external (svn:externals) and is not committed with this project. Commit in its own working copy when you need to.",
   "note.directory":
     "This is a folder, such as a submodule, with no text to show.",
   "info.size": "Size",
@@ -263,6 +350,7 @@ export const en: Record<keyof typeof zh, Message> = {
   "operation.push": "Pushing…",
   "operation.pull": "Pulling…",
   "operation.fetch": "Fetching…",
+  "operation.update": "Updating…",
   "operation.switch": "Switching branches…",
   "closeBlocked.switch":
     "Switching branches. Wait for it to finish before closing the window.",
@@ -305,6 +393,11 @@ export const en: Record<keyof typeof zh, Message> = {
     "A pull is in progress. Wait for it, or cancel it, before closing the window.",
   "closeBlocked.discard":
     "Changes are being discarded. Wait for it to finish before closing the window.",
+  "closeBlocked.update":
+    "An update is in progress. Wait for it, or cancel it, before closing the window.",
+  "draft.update.question":
+    "“{name}” has unsaved edits. Save them before updating the working copy?",
+  "draft.update.ok": "Save and Update",
   "draft.commit.question": "“{name}” has unsaved edits. Save them and commit?",
   "draft.commit.ok": "Save and Commit",
   "draft.generate.question":
@@ -361,7 +454,8 @@ export const en: Record<keyof typeof zh, Message> = {
   "settings.autoFetch": "Fetch automatically",
   "settings.autoFetch.hint":
     "When a project opens, when you come back to the window, and every 5 minutes, fetch the current branch's remote in the background, so commits to pull show up. Your files and branches are not changed.",
-  "settings.language.hint": "Also sets the language of menus and Git messages.",
+  "settings.language.hint":
+    "Also sets the language of menus and version control messages.",
   "settings.autoUpdate": "Update automatically",
   "settings.autoUpdate.hint":
     "Now and then, check for a new version of Interline and download it in the background; it takes effect when you restart. Turned off, you can still check in About.",

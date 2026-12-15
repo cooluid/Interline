@@ -1115,7 +1115,8 @@ footer {
   background: var(--line);
 }
 .foot-button:disabled svg,
-.foot-button:disabled #publish-label {
+.foot-button:disabled #publish-label,
+.foot-button:disabled .foot-label {
   opacity: 0.45;
 }
 .foot-cancel {
@@ -1316,6 +1317,7 @@ footer {
     0 28px 80px #1a1f1a38,
     0 2px 8px #1a1f1a14;
 }
+.svn-dialog::backdrop,
 #settings-dialog::backdrop {
   background: #20282055;
 }
@@ -2246,7 +2248,7 @@ footer {
   color: var(--muted);
 }
 /* The change markers' column, the same in the editing view and the comparison. */
-:is(#editor, #commit-editor) .cm-changeGutter {
+:is(#editor, #commit-editor, .merge-editor) .cm-changeGutter {
   width: var(--change-marker-width);
   padding-left: 1px;
 }
@@ -2292,27 +2294,27 @@ footer {
 .cm-editor .cm-selectionBackground {
   background: var(--selected);
 }
-:is(#editor, #commit-editor) .cm-merge-b .cm-changedLine {
+:is(#editor, #commit-editor, .merge-editor) .cm-merge-b .cm-changedLine {
   background: var(--green-bg);
 }
-:is(#editor, #commit-editor) .cm-merge-b .cm-changedText {
+:is(#editor, #commit-editor, .merge-editor) .cm-merge-b .cm-changedText {
   background: color-mix(in srgb, var(--green) 18%, transparent);
 }
-:is(#editor, #commit-editor) .cm-deletedChunk {
+:is(#editor, #commit-editor, .merge-editor) .cm-deletedChunk {
   background: var(--red-bg);
   color: var(--red);
 }
-:is(#editor, #commit-editor) .cm-deletedText {
+:is(#editor, #commit-editor, .merge-editor) .cm-deletedText {
   background: color-mix(in srgb, var(--red) 18%, transparent);
   text-decoration: none;
 }
-:is(#editor, #commit-editor) .cm-changedLineGutter {
+:is(#editor, #commit-editor, .merge-editor) .cm-changedLineGutter {
   background: var(--green);
 }
-:is(#editor, #commit-editor) .cm-deletedLineGutter {
+:is(#editor, #commit-editor, .merge-editor) .cm-deletedLineGutter {
   background: var(--red);
 }
-:is(#editor, #commit-editor) .cm-collapsedLines {
+:is(#editor, #commit-editor, .merge-editor) .cm-collapsedLines {
   background: var(--surface);
   color: var(--muted);
   border: 0;
@@ -2321,7 +2323,7 @@ footer {
   padding-left: 12px;
 }
 /* Search, replace and go to line, in the app's colours instead of CodeMirror's light theme. */
-:is(#editor, #commit-editor) .cm-panels {
+:is(#editor, #commit-editor, .merge-editor) .cm-panels {
   background: var(--surface);
   color: var(--ink);
   font:
@@ -2332,32 +2334,32 @@ footer {
     "Microsoft YaHei",
     sans-serif;
 }
-:is(#editor, #commit-editor) .cm-panels-top {
+:is(#editor, #commit-editor, .merge-editor) .cm-panels-top {
   border-bottom: 1px solid var(--line);
 }
-:is(#editor, #commit-editor) .cm-panels-bottom {
+:is(#editor, #commit-editor, .merge-editor) .cm-panels-bottom {
   border-top: 1px solid var(--line);
 }
-:is(#editor, #commit-editor) .cm-panel.cm-search,
-:is(#editor, #commit-editor) .cm-panel.cm-goto-line {
+:is(#editor, #commit-editor, .merge-editor) .cm-panel.cm-search,
+:is(#editor, #commit-editor, .merge-editor) .cm-panel.cm-goto-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
   padding: 7px 34px 7px 12px;
 }
-:is(#editor, #commit-editor) .cm-search br {
+:is(#editor, #commit-editor, .merge-editor) .cm-search br {
   flex-basis: 100%;
   content: "";
 }
-:is(#editor, #commit-editor) .cm-search input,
-:is(#editor, #commit-editor) .cm-search button,
-:is(#editor, #commit-editor) .cm-search label,
-:is(#editor, #commit-editor) .cm-goto-line input,
-:is(#editor, #commit-editor) .cm-goto-line button {
+:is(#editor, #commit-editor, .merge-editor) .cm-search input,
+:is(#editor, #commit-editor, .merge-editor) .cm-search button,
+:is(#editor, #commit-editor, .merge-editor) .cm-search label,
+:is(#editor, #commit-editor, .merge-editor) .cm-goto-line input,
+:is(#editor, #commit-editor, .merge-editor) .cm-goto-line button {
   margin: 0;
 }
-:is(#editor, #commit-editor) .cm-textfield {
+:is(#editor, #commit-editor, .merge-editor) .cm-textfield {
   width: 220px;
   height: 24px;
   padding: 0 8px;
@@ -2371,15 +2373,15 @@ footer {
   border: 1px solid var(--line);
   border-radius: 5px;
 }
-:is(#editor, #commit-editor) .cm-goto-line .cm-textfield {
+:is(#editor, #commit-editor, .merge-editor) .cm-goto-line .cm-textfield {
   width: 120px;
   margin-left: 6px;
 }
-:is(#editor, #commit-editor) .cm-textfield:focus {
+:is(#editor, #commit-editor, .merge-editor) .cm-textfield:focus {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
-:is(#editor, #commit-editor) .cm-button {
+:is(#editor, #commit-editor, .merge-editor) .cm-button {
   height: 24px;
   padding: 0 9px;
   font-size: 12px;
@@ -2388,22 +2390,22 @@ footer {
   border: 1px solid var(--line);
   border-radius: 5px;
 }
-:is(#editor, #commit-editor) .cm-button:hover {
+:is(#editor, #commit-editor, .merge-editor) .cm-button:hover {
   color: var(--ink);
   background: var(--bg);
 }
-:is(#editor, #commit-editor) .cm-search label {
+:is(#editor, #commit-editor, .merge-editor) .cm-search label {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: 12px;
   color: var(--soft);
 }
-:is(#editor, #commit-editor) .cm-search input[type="checkbox"] {
+:is(#editor, #commit-editor, .merge-editor) .cm-search input[type="checkbox"] {
   accent-color: var(--green);
 }
-:is(#editor, #commit-editor) .cm-search [name="close"],
-:is(#editor, #commit-editor) .cm-dialog-close {
+:is(#editor, #commit-editor, .merge-editor) .cm-search [name="close"],
+:is(#editor, #commit-editor, .merge-editor) .cm-dialog-close {
   position: absolute;
   top: 6px;
   right: 10px;
@@ -2412,31 +2414,34 @@ footer {
   font-size: 17px;
   color: var(--muted);
 }
-:is(#editor, #commit-editor) .cm-searchMatch {
+:is(#editor, #commit-editor, .merge-editor) .cm-searchMatch {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   border-radius: 2px;
 }
-:is(#editor, #commit-editor) .cm-searchMatch-selected {
+:is(#editor, #commit-editor, .merge-editor) .cm-searchMatch-selected {
   background: color-mix(in srgb, var(--accent) 45%, transparent);
 }
-:is(#editor, #commit-editor) .cm-selectionMatch {
+:is(#editor, #commit-editor, .merge-editor) .cm-selectionMatch {
   background: color-mix(in srgb, var(--green) 18%, transparent);
 }
 /* Fold markers appear while the pointer is over the gutter, and stay on folded lines. */
-:is(#editor, #commit-editor) .cm-foldGutter .cm-gutterElement {
+:is(#editor, #commit-editor, .merge-editor) .cm-foldGutter .cm-gutterElement {
   width: 14px;
   text-align: center;
   color: var(--muted);
   cursor: pointer;
 }
-:is(#editor, #commit-editor) .cm-foldGutter .fold-open {
+:is(#editor, #commit-editor, .merge-editor) .cm-foldGutter .fold-open {
   opacity: 0;
   transition: opacity 0.15s;
 }
-:is(#editor, #commit-editor) .cm-gutters:hover .cm-foldGutter .fold-open {
+:is(#editor, #commit-editor, .merge-editor)
+  .cm-gutters:hover
+  .cm-foldGutter
+  .fold-open {
   opacity: 1;
 }
-:is(#editor, #commit-editor) .cm-foldPlaceholder {
+:is(#editor, #commit-editor, .merge-editor) .cm-foldPlaceholder {
   margin: 0 3px;
   padding: 0 5px;
   color: var(--muted);
@@ -2444,7 +2449,7 @@ footer {
   border: 1px solid var(--line);
   border-radius: 3px;
 }
-:is(#editor, #commit-editor) .cm-specialChar {
+:is(#editor, #commit-editor, .merge-editor) .cm-specialChar {
   color: var(--red);
 }
 /* The Markdown preview: a readable column of the file as a page. */
@@ -2732,6 +2737,7 @@ footer {
 .picture-remark {
   color: var(--muted);
 }
+#svn-conflict,
 #conflict,
 #lfs-notice,
 #file-note {
@@ -2744,10 +2750,12 @@ footer {
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
+#svn-conflict,
 #conflict {
   background: var(--accent-bg);
   color: var(--accent);
 }
+#svn-conflict button,
 #conflict button {
   margin-left: 8px;
   text-decoration: underline;
@@ -2877,4 +2885,406 @@ footer {
   --syntax-str: #8cf2a5;
   --syntax-num: #ffcf70;
   --syntax-fn: #8ccfff;
+}
+
+/* SVN uses the same surfaces, button hierarchy and comparison colors as the editor. */
+.svn-dialog {
+  width: min(800px, calc(100vw - 32px));
+  height: min(550px, calc(100vh - 32px));
+  display: flex;
+  flex-direction: column;
+  padding: 18px 22px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 28px 80px #1a1f1a38;
+  font-size: 13px;
+  gap: 12px;
+}
+.svn-dialog:not([open]) {
+  display: none;
+}
+.svn-dialog[aria-busy] {
+  cursor: progress;
+}
+.svn-dialog[aria-busy] > * {
+  pointer-events: none;
+}
+.svn-dialog button:disabled {
+  opacity: 0.46;
+}
+.svn-dialog :is(input, textarea, select) {
+  font: inherit;
+  min-width: 0;
+  color: inherit;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 6px 9px;
+  outline-color: var(--accent);
+}
+.svn-dialog :is(input, textarea, code, pre) {
+  font:
+    12px/1.6 "IBM Plex Mono",
+    monospace;
+}
+.svn-dialog textarea {
+  resize: none;
+  min-height: 0;
+}
+.svn-dialog :read-only:is(textarea, input) {
+  background: var(--surface);
+  color: var(--soft);
+}
+.svn-heading,
+#property-location,
+.merge-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.svn-heading h2,
+.svn-dialog h3,
+.svn-dialog p {
+  margin: 0;
+}
+.svn-heading h2 {
+  font-size: 16px;
+  flex: none;
+}
+.svn-heading code {
+  color: var(--soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.svn-heading button {
+  margin-left: auto;
+}
+.svn-dialog label,
+.svn-dialog p {
+  font-size: 12px;
+  color: var(--soft);
+}
+.svn-dialog p.problem {
+  color: var(--red);
+  white-space: pre-wrap;
+  max-height: 68px;
+  overflow: auto;
+}
+#property-path {
+  flex: 1;
+}
+.property-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(150px, 31%) 1fr;
+  gap: 16px;
+}
+.property-names {
+  min-height: 0;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  padding-right: 12px;
+}
+#property-list button {
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  padding: 7px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+#property-list button:hover {
+  background: var(--surface);
+}
+#property-list button[aria-pressed="true"] {
+  background: var(--selected);
+}
+#property-add {
+  width: 100%;
+  margin-bottom: 8px;
+}
+#property-fields {
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: auto auto auto minmax(45px, 1fr) auto minmax(55px, 1.4fr);
+  gap: 6px;
+}
+#property-delete {
+  margin-right: auto;
+  color: var(--red);
+}
+#resolve-dialog {
+  width: min(1120px, calc(100vw - 32px));
+  height: auto;
+  max-height: calc(100vh - 32px);
+}
+#resolve-report {
+  white-space: pre-wrap;
+  overflow: auto;
+  background: var(--surface);
+  padding: 12px;
+  margin: 0;
+  border-radius: 6px;
+  max-height: 35vh;
+}
+#merge-panes {
+  height: min(620px, calc(100vh - 190px));
+  min-height: 220px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 10px;
+}
+#merge-panes.whole {
+  grid-template-rows: minmax(0, 1fr);
+}
+#merge-panes section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#merge-output {
+  grid-column: 1/-1;
+}
+.svn-dialog h3,
+.merge-actions {
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--surface);
+  color: var(--soft);
+}
+.merge-actions h3 {
+  padding: 0;
+  margin-right: auto;
+}
+.merge-actions button {
+  background: var(--bg);
+  white-space: nowrap;
+}
+.merge-editor {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  --change-marker-width: 3px;
+}
+.merge-editor .cm-content {
+  padding: 6px 0 16px;
+}
+.merge-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 3ch;
+}
+#resolve-note {
+  margin-right: auto;
+}
+.svn-dialog .dialog-actions button {
+  flex: none;
+}
+
+#merge-result .conflict-active {
+  background: color-mix(in srgb, var(--accent-bg) 40%, transparent);
+}
+#merge-result .conflict-marker {
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* Paged comparisons keep generated source out of the editable CodeMirror views. */
+.large-diff {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  font-size: 12px;
+  color: var(--soft);
+}
+.ld-summary,
+.ld-tools,
+.ld-nav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg);
+  user-select: none;
+}
+.ld-summary {
+  padding-bottom: 0;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.ld-summary strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.ld-count {
+  margin-left: auto;
+}
+.ld-tools {
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+.ld-tools label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ld-tools input,
+.ld-nav input {
+  accent-color: var(--green);
+  margin: 0;
+  min-width: 0;
+  font: inherit;
+  color: var(--ink);
+}
+.ld-tools input[type="search"],
+.ld-nav input[type="number"] {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  outline-color: var(--accent);
+}
+.ld-tools input[type="search"] {
+  flex: 1 1 138px;
+}
+.ld-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  outline: none;
+}
+.ld-body:focus-visible {
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+.ld-body > p {
+  text-align: center;
+  padding: 24px;
+}
+.ld-body article {
+  border-bottom: 1px solid var(--line);
+}
+.ld-location {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 14px;
+  font:
+    11px "IBM Plex Mono",
+    monospace;
+  color: var(--muted);
+  user-select: none;
+}
+.ld-location strong {
+  color: var(--soft);
+  font-weight: 500;
+}
+.ld-body article.active .ld-location {
+  background: var(--surface);
+}
+.ld-body article.active .ld-location strong {
+  color: var(--accent);
+}
+.ld-body pre {
+  position: relative;
+  margin: 0;
+  padding: 6px 14px 6px 30px;
+  font:
+    var(--editor-font-size)/1.65 "IBM Plex Mono",
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ld-body pre::before {
+  position: absolute;
+  left: 10px;
+  user-select: none;
+}
+.ld-old::before {
+  content: "−";
+  color: var(--red);
+}
+.ld-new::before {
+  content: "+";
+  color: var(--green);
+}
+.ld-old {
+  background: color-mix(in srgb, var(--red-bg) 67%, var(--bg));
+}
+.ld-new {
+  background: color-mix(in srgb, var(--green-bg) 67%, var(--bg));
+}
+.ld-body pre span {
+  color: var(--ink);
+}
+.ld-old span {
+  background: color-mix(in srgb, var(--red) 22%, transparent);
+}
+.ld-new span {
+  background: color-mix(in srgb, var(--green) 23%, transparent);
+}
+.ld-nav {
+  border-top: 1px solid var(--line);
+  padding-block: 4px;
+  gap: 6px;
+}
+.ld-nav .ld-prev svg {
+  transform: rotate(180deg);
+}
+.ld-nav input[type="range"] {
+  flex: 1;
+  cursor: pointer;
+}
+.ld-nav input[type="number"] {
+  width: 68px;
+  text-align: right;
+}
+.ld-nav button:disabled,
+.ld-nav input:disabled {
+  opacity: 0.4;
+}
+.large-diff[aria-busy] .ld-count {
+  opacity: 0.45;
+}
+@container (max-width:390px) {
+  .ld-size {
+    display: none;
+  }
+  .ld-summary,
+  .ld-tools,
+  .ld-nav {
+    padding-inline: 8px;
+  }
+  .ld-tools {
+    gap: 6px;
+  }
+  .ld-tools input[type="search"] {
+    flex-basis: 100%;
+  }
+}
+
+.ld-body mark {
+  background: var(--accent);
+  color: var(--bg);
+  border-radius: 2px;
 }

@@ -35,6 +35,7 @@ import { AutoFetch } from "./auto-fetch";
 import { setUpAppMenus } from "./app-menus";
 import { setUpContextMenus } from "./context-menu";
 import { inFolder, nameChecker, typedName } from "./new-file";
+import { ConflictDialog, PropertyDialog } from "./svn-dialogs";
 import { History } from "./history";
 import { BranchMenu } from "./branch-menu";
 import { forgetProject, onRecentChange, rememberProject } from "./recent";
@@ -98,13 +99,24 @@ const operations = new Operations(workspace, doc, {
   notify: (message) => showError(message),
   trashName: () => t(isMac ? "trash.mac" : "trash.other"),
 });
+const properties = new PropertyDialog(workspace, operations);
+const conflicts = new ConflictDialog(workspace, operations);
+const svnPanel = () =>
+  [properties, conflicts].find((panel) => panel.dialog.open);
+async function selectChange(path: string) {
+  if (workspace.abilities.resolve && workspace.change(path)?.status === "U")
+    return conflicts.show(path);
+  if (path.endsWith("/")) return properties.show(path);
+  await doc.select(path);
+}
+
 const autoFetch = new AutoFetch(workspace, operations, {
   refresh: () => refresh(),
   render: () => view.status(),
 });
 new BranchMenu({
   root: () => workspace.root,
-  busy: () => operations.busy || !workspace.project?.git,
+  busy: () => operations.busy || !workspace.abilities.branches,
   switchTo: (target, goneWorktree) =>
     run(() => operations.switchBranch(target, goneWorktree)),
   openWorktree: (folder) => run(() => openInNewWindow(folder)),
@@ -132,7 +144,7 @@ const view: View = new View(
     moreCommits: () => run(() => history.loadMore()),
     selectCommitFile: (path) => run(() => history.selectFile(path)),
     renderAssistant: () => assistant.render(),
-    select: (path) => run(() => doc.select(path)),
+    select: (path) => run(() => selectChange(path)),
     backgroundFetch: () => ({
       running: autoFetch.running,
       failure: autoFetch.failure,
@@ -169,7 +181,10 @@ const quickOpen = new QuickOpen({
   root: () => workspace.root,
   list: async (root) => {
     const listing = await api.listFiles(root);
-    return { ...listing, paths: workspace.withUntracked(listing.paths) };
+    return {
+      paths: workspace.withUntracked(listing.paths),
+      truncated: listing.truncated || !!workspace.snapshot.changesTruncated,
+    };
   },
   changes: () => workspace.snapshot.changes,
   current: () => doc.path,
@@ -198,6 +213,7 @@ async function openLinked(path: string) {
  * Search results stay in the sidebar, as in VS Code.
  */
 async function openFromQuickOpen(path: string) {
+  if (path.endsWith("/")) return selectChange(path);
   if (!(await doc.select(path))) return;
   // Another file may have been opened while this one loaded.
   if (doc.path !== path) return;
@@ -301,7 +317,8 @@ async function refresh(dropDraft = false) {
   if (result.changed) view.tree();
   await doc.refresh(() => workspace.isLatest(result.revision), dropDraft);
   // A commit, pull or checkout may have changed the history being shown.
-  if (workspace.scope === "history") await history.refresh();
+  if (workspace.scope === "history" && !workspace.snapshot.workingCopy)
+    await history.refresh();
 }
 
 async function save() {
@@ -408,7 +425,9 @@ async function activate(folder: string, file: string | null = null) {
   if (next.warning) showError(next.warning);
   await refresh();
   if (file) await openFromQuickOpen(file);
-  const first = Object.keys(workspace.snapshot.changes)[0];
+  const first = Object.keys(workspace.snapshot.changes).find(
+    (path) => !path.endsWith("/"),
+  );
   if (workspace.scope === "changes" && first && !doc.path)
     await doc.select(first);
   void autoFetch.maybe();
@@ -417,7 +436,7 @@ async function activate(folder: string, file: string | null = null) {
 /** A file or folder from the Finder: its project opens here, unless this one has it open. */
 async function openRequested({ root, file }: OpenRequest) {
   if (root !== workspace.root) {
-    if (operations.busy || !(await doc.canLeave())) return;
+    if (operations.busy || svnPanel() || !(await doc.canLeave())) return;
     await activate(root, file);
   } else if (file) await openFromQuickOpen(file);
 }
@@ -480,6 +499,9 @@ setUpAppMenus({
   root: () => workspace.root,
   change: (path) => workspace.change(path),
   discardable: (path) => operations.discardableAt(path),
+  properties: () => workspace.abilities.properties,
+  showProperties: (path) => void properties.show(path),
+  resolve: (path) => run(() => conflicts.show(path)),
   busy: () => operations.busy,
   discard: (path) => operations.discard(path),
   changedIn: (folder) =>
@@ -544,6 +566,13 @@ button("discard").onclick = () => run(() => operations.discard());
 button("discard-selected").onclick = () =>
   run(() => operations.discardMany(workspace.selected));
 button("pull").onclick = () => run(() => operations.pull());
+button("update").onclick = () =>
+  run(async () => {
+    if ((await operations.update()) && workspace.scope === "history")
+      await history.refresh();
+  });
+button("properties").onclick = () => void properties.show();
+button("resolve").onclick = () => run(() => conflicts.show(doc.path));
 button("fetch").onclick = () => run(() => operations.fetch());
 // The tooltip says how long ago the last fetch was, which changes as time passes.
 button("fetch").onpointerenter = () => view.describeFetch();
@@ -593,7 +622,8 @@ window.addEventListener(
       (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
       !settingsDialog.open &&
       !assistant.settings.open &&
-      !quickOpen.open
+      !quickOpen.open &&
+      !svnPanel()
     ) {
       e.preventDefault();
       e.stopPropagation();
@@ -605,9 +635,10 @@ window.addEventListener(
 
 el("tree").onkeydown = (event) =>
   view.fileTree.navigate(event, (path) => {
-    if (!doc.dirty) run(() => doc.select(path));
+    if (!doc.dirty && !path.endsWith("/")) run(() => doc.select(path));
   });
 window.addEventListener("keydown", (e) => {
+  if (svnPanel()) return;
   // On macOS the File menu's New Window item has the shortcut.
   if (
     !isMac &&
@@ -619,6 +650,29 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     projectActions.newWindow();
     return;
+  }
+  if (
+    view.activeLarge.active &&
+    !quickOpen.open &&
+    !settingsDialog.open &&
+    !assistant.settings.open
+  ) {
+    if (e.key === "F5" && e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      view.activeLarge.move(e.shiftKey ? -1 : 1);
+      return;
+    }
+    if (
+      e.key.toLowerCase() === "f" &&
+      (isMac ? e.metaKey : e.ctrlKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      !typingInField(e.target)
+    ) {
+      e.preventDefault();
+      view.activeLarge.find();
+      return;
+    }
   }
   // ⌥F5 and ⇧⌥F5 also work from the file tree: they go to the open file's changes.
   if (
@@ -757,6 +811,13 @@ async function start() {
     if (blocker) {
       event.preventDefault();
       showError(blocker);
+      void api.cancelRestart();
+      return;
+    }
+    const panel = svnPanel();
+    if (panel) {
+      event.preventDefault();
+      await panel.close();
       void api.cancelRestart();
       return;
     }

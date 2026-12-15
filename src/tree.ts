@@ -1,4 +1,4 @@
-import type { Change } from "./api";
+import type { Change, Vcs } from "./api";
 import { changeLabel } from "./api";
 import { t, type MessageKey } from "./i18n";
 import { icon, type IconName } from "./dom";
@@ -50,6 +50,9 @@ export interface TreeOptions {
   selection?: Selection;
   /** Shows the checkboxes without letting them change. */
   locked?: boolean;
+  /** The project's version control, which says what a nested repository is. */
+  vcs?: Vcs | null;
+  svnRoots?: string[];
   /** One row per file, with its folder beside the name, instead of a tree. */
   flat?: boolean;
   select(path: string): void;
@@ -165,9 +168,19 @@ function checkbox(node: Node, options: TreeOptions, selection: Selection) {
   box.checked = eligible.length > 0 && included === eligible.length;
   box.indeterminate = included > 0 && !box.checked;
   box.disabled = !!options.locked || !eligible.length;
+  const change = options.changes[node.path];
   if (!eligible.length) {
-    const status = options.changes[node.path]?.status;
-    box.title = t((status && refused[status]) || "tree.refuse.none");
+    const refusal =
+      change?.status === "N" && options.vcs === "svn"
+        ? "tree.refuse.nested.svn"
+        : change?.group
+          ? "tree.refuse.conflict"
+          : change?.status === "U" && options.vcs === "svn"
+            ? "svn.conflict"
+            : change && refused[change.status];
+    box.title = t(refusal || "tree.refuse.none");
+  } else if (change?.group) {
+    box.title = t("tree.group", { folder: change.group });
   }
   box.setAttribute("aria-label", t("tree.include", { path: node.path }));
   box.onchange = () => selection.set(eligible, box.checked);
@@ -198,14 +211,23 @@ function row(entry: Entry, options: TreeOptions) {
     const spacer = document.createElement("i");
     spacer.className = "indent-spacer";
     const nested = options.changes[node.path]?.status === "N";
-    item.append(spacer, icon(nested ? "folder" : fileIcon(node.name)));
+    item.append(
+      spacer,
+      icon(
+        nested
+          ? "folder"
+          : node.path.endsWith("/")
+            ? "config"
+            : fileIcon(node.name),
+      ),
+    );
     const selected = node.path === options.current;
     item.classList.toggle("selected", selected);
     item.setAttribute("aria-selected", String(selected));
   }
   const name = document.createElement("span");
   name.className = "row-name";
-  name.textContent = node.name;
+  name.textContent = node.path.endsWith("/") ? t("svn.properties") : node.name;
   item.append(name);
   const folder = node.path.slice(0, Math.max(node.path.lastIndexOf("/"), 0));
   if (options.flat && folder) {
@@ -214,12 +236,22 @@ function row(entry: Entry, options: TreeOptions) {
     hint.textContent = folder;
     item.append(hint);
   }
+  if (node.children && depth === 0 && options.svnRoots?.includes(node.path)) {
+    const badge = document.createElement("span");
+    badge.className = "tree-badge b-A";
+    badge.textContent = "SVN";
+    item.dataset.workingCopy = "true";
+    item.title = node.path + "\n" + t("svn.folderHint");
+    item.append(badge);
+  }
   const change = options.changes[node.path];
   if (!node.children && change) {
     const badge = document.createElement("span");
     badge.className = "tree-badge b-" + change.status;
-    badge.textContent = change.status;
-    badge.title = changeLabel(change.status);
+    badge.textContent = change.unversioned ? "?" : change.status;
+    badge.title = change.unversioned
+      ? t("change.unversionedHint")
+      : changeLabel(change.status);
     item.append(badge);
   }
   item.onclick = () =>

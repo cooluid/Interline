@@ -20,6 +20,9 @@ import { BLUE, RED } from "./pictures";
 const root = "/interline-test";
 const options = new URLSearchParams(location.search);
 const gitMissing = options.has("git-missing");
+const historyReads = { pages: [] as (string | null)[], documents: 0 };
+/** `?svn`: the project is a Subversion working copy. */
+const svnMode = options.has("svn");
 
 function lines(count: number) {
   return Array.from(
@@ -33,6 +36,7 @@ const disk = new Map([
   ["large.txt", lines(4096)],
   ["huge.log", ""],
 ]);
+if (options.has("children")) disk.set("child/a.txt", "a");
 const tooLarge = new Set(["huge.log"]);
 /** Files deleted from the fake disk, which then read as missing. */
 const removed = new Set<string>();
@@ -82,6 +86,37 @@ if (options.has("big")) {
   );
   changes["big/huge.ts"] = { status: "M", oldPath: null };
 }
+/**
+ * In a working copy, also a file not versioned yet, and a folder moved as a whole whose two
+ * files are committed and discarded together.
+ */
+if (svnMode) {
+  disk.set("notes/todo.txt", "remember\n");
+  changes["notes/todo.txt"] = { status: "A", oldPath: null, unversioned: true };
+  for (const name of ["a.ts", "b.ts"]) {
+    disk.set(`lib/${name}`, `export const value = "${name}";\n`);
+    heads.set(`lib/${name}`, `export const value = "old ${name}";\n`);
+    changes[`lib/${name}`] = {
+      status: "R",
+      oldPath: `old/${name}`,
+      group: "lib",
+    };
+  }
+}
+const originalProps: Record<string, { value: string; binary: boolean }> = {
+  "svn:ignore": { value: "*.tmp\n", binary: false },
+};
+const currentProps = structuredClone(originalProps);
+if (svnMode && options.has("props")) {
+  changes["assets/"] = { status: "M", oldPath: null };
+  currentProps["svn:ignore"].value = "*.tmp\n*.o\n";
+}
+const workingCopy = {
+  url: "https://svn.example/repo/trunk",
+  relativeUrl: "^/trunk",
+  revision: 42,
+};
+
 const branch: Omit<Snapshot, "changes"> = {
   branch: "main",
   upstream: "origin/main",
@@ -148,6 +183,13 @@ const history: Commit[] = Array.from({ length: 260 }, (_, i) => ({
   refs: i === 0 ? ["main"] : i === 1 ? ["origin/main", "tag: v1.0"] : [],
   unpushed: i === 0,
 }));
+if (svnMode)
+  history.forEach((entry, i) => {
+    entry.hash = entry.short = "r" + (260 - i);
+    entry.parents = i === 259 ? [] : ["r" + (259 - i)];
+    entry.unpushed = false;
+    entry.refs = [entry.hash];
+  });
 /** The files every commit but the first changed, as `git diff-tree` lists them. */
 const commitFiles: CommitFile[] = [
   { path: "art/logo.png", oldPath: null, status: "M" },
@@ -157,7 +199,47 @@ const commitFiles: CommitFile[] = [
   { path: "src/app.ts", oldPath: null, status: "M" },
   { path: "src/renamed.ts", oldPath: "src/original.ts", status: "R" },
 ];
+const bundle = "main.min.js";
+if (options.has("paged")) {
+  changes[bundle] = { status: "M", oldPath: null };
+  disk.set(bundle, "");
+  commitFiles.unshift({ path: bundle, status: "M", oldPath: null });
+}
+
+function diffPage(start = 0, query = "", major = false, expanded = false) {
+  const matches = Array.from({ length: 19 }, (_, index) => ({
+    index,
+    oldAt: index * 1000,
+    newAt: index * 1010,
+    prefix: expanded ? "const example = " : "",
+    old: "old" + index,
+    new: index === 12 ? "needle <script>" : "new" + index,
+    suffix: ";",
+  })).filter(
+    (row) =>
+      (!major || row.index === 12) && (!query || row.new.includes(query)),
+  );
+  start = Math.floor(start / 8) * 8;
+  return {
+    start,
+    total: matches.length,
+    rows: matches.slice(start, start + 8),
+  };
+}
+function paged(id: number) {
+  return {
+    text: null,
+    base: null,
+    exists: true,
+    tooLarge: false,
+    binary: false,
+    directory: false,
+    large: { id, before: 14_000_000, after: 15_000_000, page: diffPage() },
+  };
+}
+
 function commitDocument(file: CommitPath) {
+  if (options.has("paged") && file.path === bundle) return paged(2);
   const plain = (text: string | null, base: string | null) => ({
     text,
     base: file.parent ? base : null,
@@ -319,6 +401,7 @@ const fixture = {
   /** Languages the interface set on the backend, in order. */
   locales: () => [...locales],
   /** Commands received, without the read-only ones. */
+  historyReads: () => historyReads,
   calls: () => calls.map((c) => c.command),
   lastCall: (command: string) =>
     calls.filter((c) => c.command === command).pop()?.args,
@@ -399,6 +482,17 @@ declare global {
 window.fixture = fixture;
 
 function snapshot() {
+  if (svnMode)
+    return {
+      branch: null,
+      upstream: null,
+      publication: null,
+      ahead: 0,
+      behind: 0,
+      fetchedAt: null,
+      changes: structuredClone(changes),
+      workingCopy,
+    };
   return gitMissing
     ? {
         branch: null,
@@ -647,17 +741,19 @@ mockIPC(
           return {
             root: path,
             name: path.slice(path.lastIndexOf("/") + 1),
-            git: true,
+            vcs: "git",
             warning: null,
           };
+        if (svnMode)
+          return { root, name: "Fixture", vcs: "svn", warning: null };
         return gitMissing
           ? {
               root,
               name: "Fixture",
-              git: false,
+              vcs: null,
               warning: "未找到 Git，已按普通文件夹打开。",
             }
-          : { root, name: "Fixture", git: true, warning: null };
+          : { root, name: "Fixture", vcs: "git", warning: null };
       case "read_changes":
         return snapshot();
       case "read_images": {
@@ -681,6 +777,7 @@ mockIPC(
               (changes[path]?.status !== "A" && changes[path]?.status !== "N"),
           ),
           truncated: listTruncated,
+          svnRoots: options.has("children") ? ["child"] : [],
         }));
       case "search_files": {
         // A newer search stops the one before.
@@ -703,7 +800,17 @@ mockIPC(
       case "cancel_search":
         heldSearch?.(true);
         return null;
+      case "read_diff_page": {
+        const req = input.request as Parameters<
+          typeof import("../src/api").api.readDiffPage
+        >[1];
+        if (req.id !== (req.history ? 2 : 1)) throw "wrong comparison";
+        return operation(command, () => {}).then(() =>
+          diffPage(req.start, req.query, req.major, req.expanded),
+        );
+      }
       case "read_document": {
+        if (options.has("paged") && path === bundle) return paged(1);
         const read: Partial<FileData> = readFixtureDocument(input);
         if (lfsElsewhere.has(input.path as string))
           Object.assign(read, { base: null, baseSize: 42, lfs: true });
@@ -839,8 +946,49 @@ mockIPC(
           for (const [name, folder] of Object.entries(worktrees))
             if (goneFolders.has(folder)) delete worktrees[name];
         });
+      case "read_properties":
+        return {
+          current: structuredClone(currentProps),
+          base: structuredClone(originalProps),
+        };
+      case "set_property":
+        return operation(command, () => {
+          const edit = input.edit as { name: string; value: string | null };
+          if (edit.value === null) delete currentProps[edit.name];
+          else currentProps[edit.name] = { value: edit.value, binary: false };
+          const key = path + "/";
+          if (JSON.stringify(currentProps) === JSON.stringify(originalProps))
+            delete changes[key];
+          else changes[key] = { status: "M", oldPath: null };
+        });
+      case "read_conflict":
+        return {
+          stamp: "version1",
+          tree: null,
+          property: false,
+          text: true,
+          report: null,
+          mine: "local\nshared\nleft\n",
+          theirs: "incoming\nshared\nright\n",
+          base: "old\nshared\nend\n",
+          working:
+            "<<<<<<< .mine\nlocal\n||||||| .r1\nold\n=======\nincoming\n>>>>>>> .r2\nshared\n<<<<<<< .mine\nleft\n=======\nright\n>>>>>>> .r2\n",
+        };
+      case "resolve_conflict":
+        return operation(command, () => {
+          const merged = input.resolution as {
+            choice: string;
+            result?: string;
+          };
+          if (merged.result) disk.set(path, merged.result);
+          changes[path] = { status: "M", oldPath: null };
+        });
       case "read_log": {
-        const skip = input.skip as number;
+        historyReads.pages.push((input.before as string) ?? null);
+        const skip =
+          svnMode && input.before
+            ? history.findIndex((item) => item.hash === input.before) + 1
+            : (input.skip as number);
         const limit = input.limit as number;
         return {
           commits: history.slice(skip, skip + limit),
@@ -860,6 +1008,7 @@ mockIPC(
         };
       }
       case "read_commit_document":
+        historyReads.documents++;
         return commitDocument(input.file as CommitPath);
       case "read_commit_images":
         return {
@@ -890,6 +1039,8 @@ mockIPC(
       }
       case "pull_branch":
         return operation(command, () => void (branch.behind = 0));
+      case "update_working_copy":
+        return operation(command, () => void (workingCopy.revision += 1));
       case "discard_changes":
         return operation(command, () => {
           for (const path of input.paths as string[]) {

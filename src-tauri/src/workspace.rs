@@ -1,4 +1,5 @@
-use crate::{search_path, text};
+use crate::vcs::Vcs;
+use crate::{search_path, svn, text};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -7,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
-/// Files above this size, in the work tree or in HEAD, are not loaded as text.
+/// Normal editor limit. Paged comparisons have their own size budget.
 /// Keep in sync with `TEXT_LIMIT_MB` in `src/api.ts`.
 pub const MAX_TEXT_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -23,8 +24,7 @@ pub enum Status {
     Renamed,
     #[serde(rename = "U")]
     Conflicted,
-    /// An untracked folder that is a Git repository of its own. `git add` would record it as a
-    /// bare commit pointer (a gitlink without `.gitmodules`), so it is never committed.
+    /// A separate repository, working copy or external. Never committed with this project.
     #[serde(rename = "N")]
     Nested,
 }
@@ -34,6 +34,25 @@ pub enum Status {
 pub struct Change {
     pub status: Status,
     pub old_path: Option<String>,
+    /// Not under Subversion's version control yet: committing it adds it first. Such files
+    /// start out of the next commit.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unversioned: bool,
+    /// The folder whose schedule it shares, in a Subversion working copy: deleted, moved or
+    /// copied as a whole, and committed or discarded with all its files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
+impl Change {
+    pub fn new(status: Status, old_path: Option<String>) -> Self {
+        Self {
+            status,
+            old_path,
+            unversioned: false,
+            group: None,
+        }
+    }
 }
 
 /// Available destination (or reason it is unavailable) for a branch without an upstream.
@@ -74,6 +93,14 @@ pub struct Snapshot {
     /// When the repository last fetched, in milliseconds since 1970, by the app or not.
     #[serde(rename = "fetchedAt")]
     pub fetched_at: Option<u64>,
+    /// Where a Subversion working copy points, in place of a branch.
+    #[serde(rename = "workingCopy", skip_serializing_if = "Option::is_none")]
+    pub working_copy: Option<svn::Info>,
+    #[serde(
+        rename = "changesTruncated",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub changes_truncated: bool,
 }
 
 fn parse_branch(header: &str, into: &mut Snapshot) {
@@ -111,6 +138,10 @@ fn parse_branch(header: &str, into: &mut Snapshot) {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub large: Option<crate::large_diff::Summary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_mb: Option<u64>,
     pub text: Option<String>,
     pub base: Option<String>,
     pub exists: bool,
@@ -142,7 +173,7 @@ pub struct Stored {
 
 pub struct Project {
     pub root: PathBuf,
-    pub git: bool,
+    pub vcs: Option<Vcs>,
     pub warning: Option<String>,
 }
 
@@ -184,11 +215,7 @@ fn find_git() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         let stub = Path::new("/usr/bin");
         dirs.retain(|dir| dir != stub);
-        let developer_tools = Command::new("/usr/bin/xcode-select")
-            .arg("-p")
-            .output()
-            .is_ok_and(|out| out.status.success());
-        if developer_tools {
+        if search_path::developer_tools() {
             dirs.push(stub.to_owned());
         }
     }
@@ -244,8 +271,18 @@ fn checked_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
-fn inside_repository(folder: &Path) -> bool {
-    folder.ancestors().any(|dir| dir.join(".git").exists())
+/// The nearest folder at or above `folder` that holds version control metadata, and which.
+/// At the same level, Git wins.
+fn nearest_metadata(folder: &Path) -> Option<(Vcs, &Path)> {
+    folder.ancestors().find_map(|dir| {
+        if dir.join(".git").exists() {
+            Some((Vcs::Git, dir))
+        } else if svn_metadata(&dir.join(".svn")) {
+            Some((Vcs::Svn, dir))
+        } else {
+            None
+        }
+    })
 }
 
 pub fn project(path: &str) -> Result<Project, String> {
@@ -256,11 +293,28 @@ pub fn project(path: &str) -> Result<Project, String> {
     }
     let plain = |warning: Option<String>| Project {
         root: folder.clone(),
-        git: false,
+        vcs: None,
         warning,
     };
+    let metadata = nearest_metadata(&folder);
+    if let Some((Vcs::Svn, holder)) = metadata {
+        if let Some(warning) = svn::unavailable() {
+            return Ok(plain(Some(warning)));
+        }
+        return Ok(match svn::working_copy_root(holder) {
+            Ok(root) => Project {
+                root,
+                vcs: Some(Vcs::Svn),
+                warning: None,
+            },
+            Err(detail) => plain(Some(tr!(
+                format!("SVN 无法读取这个工作副本，已按普通文件夹打开。{detail}"),
+                format!("SVN can't read this working copy, so it was opened as a plain folder. {detail}")
+            ))),
+        });
+    }
     if git_program().is_none() {
-        let warning = inside_repository(&folder).then(|| {
+        let warning = metadata.is_some().then(|| {
             tr!(
                 "未找到 Git，已按普通文件夹打开。安装 Git 后重新打开即可查看改动。",
                 "Git wasn't found, so the folder was opened as a plain folder. Install Git and open it again to see changes."
@@ -271,7 +325,7 @@ pub fn project(path: &str) -> Result<Project, String> {
     }
     let out = git(&folder, &["rev-parse", "--show-toplevel"])?;
     if !out.status.success() {
-        let warning = inside_repository(&folder).then(|| {
+        let warning = metadata.is_some().then(|| {
             let stderr = String::from_utf8_lossy(&out.stderr);
             let detail = stderr.trim();
             tr!(
@@ -291,7 +345,7 @@ pub fn project(path: &str) -> Result<Project, String> {
     })?;
     Ok(Project {
         root: PathBuf::from(root.trim_end_matches(['\r', '\n'])),
-        git: true,
+        vcs: Some(Vcs::Git),
         warning: None,
     })
 }
@@ -386,10 +440,7 @@ pub fn parse_status(raw: &[u8]) -> Snapshot {
         // With -uall, the only untracked entries listed as folders are nested repositories.
         if xy == b"??" {
             if let Some(folder) = path.strip_suffix('/') {
-                let change = Change {
-                    status: Status::Nested,
-                    old_path: None,
-                };
+                let change = Change::new(Status::Nested, None);
                 result.changes.insert(folder.to_owned(), change);
                 continue;
             }
@@ -405,7 +456,7 @@ pub fn parse_status(raw: &[u8]) -> Snapshot {
         } else {
             Status::Modified
         };
-        result.changes.insert(path, Change { status, old_path });
+        result.changes.insert(path, Change::new(status, old_path));
     }
     result
 }
@@ -421,10 +472,7 @@ pub(crate) fn filter_overrides(filters: &[String]) -> Vec<String> {
         .collect()
 }
 
-pub fn snapshot(root: &Path, is_git: bool) -> Result<Snapshot, String> {
-    if !is_git {
-        return Ok(Snapshot::default());
-    }
+pub fn git_snapshot(root: &Path) -> Result<Snapshot, String> {
     let overrides = filter_overrides(&untrusted_filters(root)?);
     let mut args: Vec<&str> = overrides.iter().map(String::as_str).collect();
     // Submodules are listed when their commit changes; looking inside them would run Git
@@ -483,33 +531,39 @@ pub const MAX_LISTED_FILES: usize = 50_000;
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct FileListing {
+    /// Direct child working copies of a plain folder. Identify them during the walk,
+    /// without starting one svn process per project.
+    #[serde(rename = "svnRoots", skip_serializing_if = "Vec::is_empty")]
+    pub svn_roots: Vec<String>,
     pub paths: Vec<String>,
     /// Set when the folder holds more files than were listed.
     pub truncated: bool,
 }
 
-pub fn files(root: &Path, is_git: bool) -> Result<FileListing, String> {
-    if is_git {
-        let out = checked_git(
-            root,
-            // Tracked files only: finding the untracked ones walks the whole folder, which
-            // `git status` already does for the changes, and the interface adds them from there.
-            &["ls-files", "--cached", "-z"],
-        )?;
-        let paths = out
-            .split(|&b| b == 0)
-            .filter(|r| !r.is_empty())
-            .map(|r| {
-                let path = String::from_utf8_lossy(r);
-                path.strip_suffix('/').unwrap_or(&path).to_owned()
-            })
-            .collect();
-        return Ok(FileListing {
-            paths,
-            truncated: false,
-        });
-    }
-    Ok(walk_files(root, MAX_LISTED_FILES))
+pub fn git_files(root: &Path) -> Result<FileListing, String> {
+    let out = checked_git(
+        root,
+        // Tracked files only: finding the untracked ones walks the whole folder, which
+        // `git status` already does for the changes, and the interface adds them from there.
+        &["ls-files", "--cached", "-z"],
+    )?;
+    let paths = out
+        .split(|&b| b == 0)
+        .filter(|r| !r.is_empty())
+        .map(|r| {
+            let path = String::from_utf8_lossy(r);
+            path.strip_suffix('/').unwrap_or(&path).to_owned()
+        })
+        .collect();
+    Ok(FileListing {
+        svn_roots: Vec::new(),
+        paths,
+        truncated: false,
+    })
+}
+
+pub fn plain_files(root: &Path) -> FileListing {
+    walk_files(root, MAX_LISTED_FILES)
 }
 
 /// Lists a plain folder the way Git lists untracked files: hidden files count, `.gitignore`
@@ -530,12 +584,20 @@ fn walk_files(root: &Path, limit: usize) -> FileListing {
                     .is_some_and(|name| METADATA.contains(&name))
         });
     let mut paths = Vec::new();
+    let mut svn_roots = Vec::new();
     for item in walker.build().filter_map(Result::ok) {
+        if item.depth() == 1
+            && item.file_type().is_some_and(|t| t.is_dir())
+            && svn_metadata(&item.path().join(".svn"))
+        {
+            svn_roots.push(item.file_name().to_string_lossy().into_owned());
+        }
         if !item.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
         if paths.len() == limit {
             return FileListing {
+                svn_roots,
                 paths,
                 truncated: true,
             };
@@ -548,6 +610,7 @@ fn walk_files(root: &Path, limit: usize) -> FileListing {
         }
     }
     FileListing {
+        svn_roots,
         paths,
         truncated: false,
     }
@@ -582,6 +645,7 @@ pub fn local_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
         }
         if p.file_name()
             .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
+            || svn_metadata(p)
             || fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink())
         {
             return Err(tr!(
@@ -593,6 +657,15 @@ pub fn local_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
         ancestor = p.parent();
     }
     Ok(full)
+}
+
+/// Whether `folder` is a Subversion working copy's own `.svn` folder. A folder of that name
+/// that holds no working copy database, in a Git repository say, is an ordinary folder.
+fn svn_metadata(folder: &Path) -> bool {
+    folder
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(".svn"))
+        && (folder.join("wc.db").is_file() || folder.join("entries").is_file())
 }
 
 pub(crate) enum Contents {
@@ -899,12 +972,13 @@ pub(crate) fn image_copy(contents: Contents) -> Option<ImageCopy> {
 /// result's stamp): pictures are re-read on every refresh, and can be large.
 pub fn images(
     root: &Path,
+    vcs: Option<Vcs>,
     path: &str,
     base_path: Option<&str>,
     known: Option<&str>,
 ) -> Result<Images, String> {
     let target = local_path(root, path)?;
-    let stamp = copies_stamp(root, &target, base_path)?;
+    let stamp = copies_stamp(root, vcs, &target, base_path)?;
     if known == Some(stamp.as_str()) {
         return Ok(Images {
             stamp,
@@ -916,7 +990,7 @@ pub fn images(
     let current = read_work_tree(&target, MAX_IMAGE_BYTES)?;
     let base = match base_path {
         Some(old) if !stamp.ends_with("|-") => {
-            committed_copy(root, old, &current, MAX_IMAGE_BYTES)?
+            committed_copy(root, vcs, old, &current, MAX_IMAGE_BYTES)?
         }
         _ => None,
     };
@@ -928,10 +1002,11 @@ pub fn images(
     })
 }
 
-/// Reads a file and its committed copy. `encoding` names the encoding to read them in;
-/// without it, the encoding is recognised.
+/// Reads a file and its committed copy, from the version control `vcs`. `encoding` names
+/// the encoding to read them in; without it, the encoding is recognised.
 pub fn document(
     root: &Path,
+    vcs: Option<Vcs>,
     path: &str,
     base_path: Option<&str>,
     encoding: Option<&str>,
@@ -941,7 +1016,7 @@ pub fn document(
     let chosen = encoding.map(text::named).transpose()?;
     let stamp = format!(
         "{}|{}",
-        copies_stamp(root, &target, base_path)?,
+        copies_stamp(root, vcs, &target, base_path)?,
         encoding.unwrap_or("")
     );
     if known == Some(stamp.as_str()) {
@@ -950,29 +1025,43 @@ pub fn document(
         doc.unchanged = true;
         return Ok(doc);
     }
-    let current = read_work_tree(&target, MAX_TEXT_BYTES)?;
+    let limit = if vcs.is_some() {
+        crate::large_diff::limit(path)
+    } else {
+        MAX_TEXT_BYTES
+    };
+    let current = read_work_tree(&target, limit)?;
     // A submodule's or nested repository's own contents are not shown.
     let base = match base_path {
         Some(old) if !matches!(current, Contents::Directory) => {
             local_path(root, old)?;
-            committed_copy(root, old, &current, MAX_TEXT_BYTES)?
+            committed_copy(root, vcs, old, &current, limit)?
         }
         _ => None,
     };
     let mut doc = decode_copies(current, base, chosen)?;
+    if doc.too_large {
+        doc.limit_mb = Some(limit / (1024 * 1024));
+    }
     doc.stamp = stamp;
     Ok(doc)
 }
 
-/// The committed copy of `path`, with a Git LFS pointer replaced by its content, unless the
-/// work tree copy is itself a pointer (LFS is not set up here): then pointers are compared.
+/// The committed copy of `path`. In Git, a Git LFS pointer is replaced by its content,
+/// unless the work tree copy is itself a pointer (LFS is not set up here): then pointers are
+/// compared. A plain folder has no committed copies.
 fn committed_copy(
     root: &Path,
+    vcs: Option<Vcs>,
     path: &str,
     current: &Contents,
     limit: u64,
 ) -> Result<Option<Contents>, String> {
-    let committed = read_head(root, path, limit)?;
+    let committed = match vcs {
+        Some(Vcs::Git) => read_head(root, path, limit)?,
+        Some(Vcs::Svn) => return svn::read_base(root, path, limit).map(Some),
+        None => return Ok(None),
+    };
     Ok(Some(if is_lfs_pointer(current) {
         committed
     } else {
@@ -981,8 +1070,14 @@ fn committed_copy(
 }
 
 /// What tells whether a file or its committed copy changed, without reading either: the
-/// file's size and modification time, and the committed copy's object id.
-fn copies_stamp(root: &Path, target: &Path, base_path: Option<&str>) -> Result<String, String> {
+/// file's size and modification time, and the committed copy's object id (in Subversion, its
+/// checksum).
+fn copies_stamp(
+    root: &Path,
+    vcs: Option<Vcs>,
+    target: &Path,
+    base_path: Option<&str>,
+) -> Result<String, String> {
     let disk = match fs::metadata(target) {
         Ok(meta) if meta.is_file() => {
             let modified = meta
@@ -995,8 +1090,12 @@ fn copies_stamp(root: &Path, target: &Path, base_path: Option<&str>) -> Result<S
         Ok(meta) if meta.is_dir() => "dir".to_owned(),
         _ => "-".to_owned(),
     };
-    let committed = match base_path {
-        Some(old) => {
+    let committed = match (base_path, vcs) {
+        (Some(old), Some(Vcs::Svn)) => {
+            local_path(root, old)?;
+            svn::base_stamp(root, old)?
+        }
+        (Some(old), Some(Vcs::Git)) => {
             local_path(root, old)?;
             let out = git(
                 root,
@@ -1008,7 +1107,7 @@ fn copies_stamp(root: &Path, target: &Path, base_path: Option<&str>) -> Result<S
                 "-".to_owned()
             }
         }
-        None => "-".to_owned(),
+        _ => "-".to_owned(),
     };
     Ok(format!("{disk}|{committed}"))
 }
@@ -1021,6 +1120,8 @@ pub(crate) fn decode_copies(
     chosen: Option<&'static encoding_rs::Encoding>,
 ) -> Result<Document, String> {
     let mut doc = Document {
+        large: None,
+        limit_mb: None,
         text: None,
         base: None,
         exists: true,
@@ -1187,6 +1288,8 @@ pub fn create(root: &Path, path: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    const GIT: Option<Vcs> = Some(Vcs::Git);
+
     fn changes(snapshot: &Snapshot) -> Vec<(&str, Status, Option<&str>)> {
         snapshot
             .changes
@@ -1306,12 +1409,12 @@ mod tests {
         run(&root.join("inner"), &["init", "-q"]);
         fs::write(root.join("inner/x.txt"), "x\n").unwrap();
         run(&root.join("inner"), &["add", "x.txt"]);
-        assert_eq!(files(&root, true).unwrap().paths, ["tracked.txt"]);
+        assert_eq!(git_files(&root).unwrap().paths, ["tracked.txt"]);
         // The untracked file and the nested repository, without a trailing slash.
-        let changes = snapshot(&root, true).unwrap().changes;
+        let changes = git_snapshot(&root).unwrap().changes;
         assert_eq!(changes["a.txt"].status, Status::Added);
         assert_eq!(changes["inner"].status, Status::Nested);
-        let doc = document(&root, "inner", Some("inner"), None, None).unwrap();
+        let doc = document(&root, GIT, "inner", Some("inner"), None, None).unwrap();
         assert!(doc.directory && doc.exists && doc.text.is_none() && doc.base.is_none());
     }
 
@@ -1335,7 +1438,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         }
-        let listing = files(&root, false).unwrap();
+        let listing = plain_files(&root);
         assert_eq!(
             listing.paths,
             [
@@ -1451,7 +1554,7 @@ mod tests {
     fn detects_binary_content() {
         let (_dir, root) = temp_root();
         fs::write(root.join("data.bin"), b"PNG\0\x01\x02").unwrap();
-        let doc = document(&root, "data.bin", None, None, None).unwrap();
+        let doc = document(&root, GIT, "data.bin", None, None, None).unwrap();
         assert!(doc.binary && doc.text.is_none() && doc.encoding.is_none());
     }
 
@@ -1466,7 +1569,7 @@ mod tests {
             bom: false,
         };
         fs::write(&file, encoding_rs::GBK.encode(GBK_TEXT).0).unwrap();
-        let doc = document(&root, "legacy.txt", None, None, None).unwrap();
+        let doc = document(&root, GIT, "legacy.txt", None, None, None).unwrap();
         assert_eq!(doc.text.as_deref(), Some(GBK_TEXT));
         assert_eq!((doc.encoding.as_deref(), doc.bom), (Some("GBK"), false));
 
@@ -1491,7 +1594,7 @@ mod tests {
         let mut bytes = vec![0xFF, 0xFE];
         bytes.extend("a\n中".encode_utf16().flat_map(u16::to_le_bytes));
         fs::write(&file, &bytes).unwrap();
-        let doc = document(&root, "marked.txt", None, None, None).unwrap();
+        let doc = document(&root, GIT, "marked.txt", None, None, None).unwrap();
         assert_eq!(doc.text.as_deref(), Some("a\n中"));
         assert_eq!((doc.encoding.as_deref(), doc.bom), (Some("UTF-16LE"), true));
         let stored = Stored {
@@ -1510,16 +1613,16 @@ mod tests {
         let unmarked: Vec<u8> = "plain".encode_utf16().flat_map(u16::to_le_bytes).collect();
         fs::write(root.join("wide.txt"), unmarked).unwrap();
         assert!(
-            document(&root, "wide.txt", None, None, None)
+            document(&root, GIT, "wide.txt", None, None, None)
                 .unwrap()
                 .binary
         );
-        let doc = document(&root, "wide.txt", None, Some("UTF-16LE"), None).unwrap();
+        let doc = document(&root, GIT, "wide.txt", None, Some("UTF-16LE"), None).unwrap();
         assert_eq!(doc.text.as_deref(), Some("plain"));
         fs::write(root.join("legacy.txt"), encoding_rs::GBK.encode(GBK_TEXT).0).unwrap();
-        let error = document(&root, "legacy.txt", None, Some("UTF-8"), None).unwrap_err();
+        let error = document(&root, GIT, "legacy.txt", None, Some("UTF-8"), None).unwrap_err();
         assert!(error.contains("UTF-8"), "{error}");
-        assert!(document(&root, "legacy.txt", None, Some("nonsense"), None).is_err());
+        assert!(document(&root, GIT, "legacy.txt", None, Some("nonsense"), None).is_err());
     }
 
     #[test]
@@ -1542,7 +1645,7 @@ mod tests {
             "gbk",
         ]);
         fs::write(root.join("note.txt"), encoding_rs::GBK.encode(GBK_TEXT).0).unwrap();
-        let doc = document(&root, "note.txt", Some("note.txt"), None, None).unwrap();
+        let doc = document(&root, GIT, "note.txt", Some("note.txt"), None, None).unwrap();
         assert_eq!(doc.encoding.as_deref(), Some("GBK"));
         assert_eq!(doc.base.as_deref(), Some("中文\n"));
         assert!(!doc.binary);
@@ -1633,30 +1736,30 @@ mod tests {
         ]);
         fs::write(root.join("logo.png"), [0x89, b'P', b'N', b'G', 2, 3]).unwrap();
 
-        let read = images(&root, "logo.png", Some("logo.png"), None).unwrap();
+        let read = images(&root, GIT, "logo.png", Some("logo.png"), None).unwrap();
         assert!(!read.unchanged);
         assert_eq!(decode(&read.current), [0x89, b'P', b'N', b'G', 2, 3]);
         assert_eq!(read.current.as_ref().unwrap().bytes, 6);
         assert_eq!(decode(&read.base), [0x89, b'P', b'N', b'G', 1]);
 
-        let again = images(&root, "logo.png", Some("logo.png"), Some(&read.stamp)).unwrap();
+        let again = images(&root, GIT, "logo.png", Some("logo.png"), Some(&read.stamp)).unwrap();
         assert!(again.unchanged && again.current.is_none() && again.base.is_none());
         fs::write(root.join("logo.png"), [0x89, b'P', b'N', b'G', 4, 5, 6]).unwrap();
-        let changed = images(&root, "logo.png", Some("logo.png"), Some(&read.stamp)).unwrap();
+        let changed = images(&root, GIT, "logo.png", Some("logo.png"), Some(&read.stamp)).unwrap();
         assert!(!changed.unchanged);
         assert_eq!(decode(&changed.current), [0x89, b'P', b'N', b'G', 4, 5, 6]);
 
         // A new picture has no committed copy; a deleted one has no copy on disk.
         fs::write(root.join("new.png"), [1, 2]).unwrap();
-        let added = images(&root, "new.png", None, None).unwrap();
+        let added = images(&root, GIT, "new.png", None, None).unwrap();
         assert!(added.base.is_none() && added.current.is_some());
         fs::remove_file(root.join("logo.png")).unwrap();
-        let deleted = images(&root, "logo.png", Some("logo.png"), None).unwrap();
+        let deleted = images(&root, GIT, "logo.png", Some("logo.png"), None).unwrap();
         assert!(deleted.current.is_none() && deleted.base.is_some());
 
         let huge = fs::File::create(root.join("huge.png")).unwrap();
         huge.set_len(MAX_IMAGE_BYTES + 1).unwrap();
-        let large = images(&root, "huge.png", None, None).unwrap();
+        let large = images(&root, GIT, "huge.png", None, None).unwrap();
         assert_eq!(
             large.current,
             Some(ImageCopy {
@@ -1665,7 +1768,7 @@ mod tests {
                 lfs: false,
             })
         );
-        assert!(images(&root, "../outside.png", None, None).is_err());
+        assert!(images(&root, GIT, "../outside.png", None, None).is_err());
     }
 
     #[test]
@@ -1698,18 +1801,18 @@ mod tests {
             "first",
         ]);
         fs::write(root.join("data.bin"), [0u8, 1, 2, 3, 4, 5]).unwrap();
-        let doc = document(&root, "data.bin", Some("data.bin"), None, None).unwrap();
+        let doc = document(&root, GIT, "data.bin", Some("data.bin"), None, None).unwrap();
         assert!(doc.binary);
         assert_eq!((doc.size, doc.base_size), (Some(6), Some(4)));
         let huge = fs::File::create(root.join("huge.log")).unwrap();
         huge.set_len(MAX_TEXT_BYTES + 1).unwrap();
-        let large = document(&root, "huge.log", None, None, None).unwrap();
+        let large = document(&root, GIT, "huge.log", None, None, None).unwrap();
         assert_eq!(
             (large.size, large.base_size),
             (Some(MAX_TEXT_BYTES + 1), None)
         );
         fs::remove_file(root.join("data.bin")).unwrap();
-        let gone = document(&root, "data.bin", Some("data.bin"), None, None).unwrap();
+        let gone = document(&root, GIT, "data.bin", Some("data.bin"), None, None).unwrap();
         assert_eq!(
             (gone.exists, gone.size, gone.base_size),
             (false, None, Some(4))
@@ -1739,21 +1842,31 @@ mod tests {
         fs::write(root.join("a.txt"), "one\n").unwrap();
         commit();
         fs::write(root.join("a.txt"), "two\n").unwrap();
-        let first = document(&root, "a.txt", Some("a.txt"), None, None).unwrap();
+        let first = document(&root, GIT, "a.txt", Some("a.txt"), None, None).unwrap();
         assert!(!first.unchanged && first.text.as_deref() == Some("two\n"));
-        let again = document(&root, "a.txt", Some("a.txt"), None, Some(&first.stamp)).unwrap();
+        let again = document(&root, GIT, "a.txt", Some("a.txt"), None, Some(&first.stamp)).unwrap();
         assert!(again.unchanged && again.text.is_none());
 
         // A new size on disk, or a new committed copy, reads the file again.
         fs::write(root.join("a.txt"), "three\n").unwrap();
-        let edited = document(&root, "a.txt", Some("a.txt"), None, Some(&first.stamp)).unwrap();
+        let edited =
+            document(&root, GIT, "a.txt", Some("a.txt"), None, Some(&first.stamp)).unwrap();
         assert!(!edited.unchanged && edited.text.as_deref() == Some("three\n"));
         commit();
-        let committed = document(&root, "a.txt", Some("a.txt"), None, Some(&edited.stamp)).unwrap();
+        let committed = document(
+            &root,
+            GIT,
+            "a.txt",
+            Some("a.txt"),
+            None,
+            Some(&edited.stamp),
+        )
+        .unwrap();
         assert!(!committed.unchanged && committed.base.as_deref() == Some("three\n"));
         // So does another encoding.
         let other = document(
             &root,
+            GIT,
             "a.txt",
             Some("a.txt"),
             Some("windows-1252"),
@@ -1798,20 +1911,20 @@ mod tests {
         // Checked out by LFS, then edited.
         fs::write(root.join("data.txt"), "the real text, edited\n").unwrap();
 
-        let doc = document(&root, "data.txt", Some("data.txt"), None, None).unwrap();
+        let doc = document(&root, GIT, "data.txt", Some("data.txt"), None, None).unwrap();
         assert_eq!(doc.base.as_deref(), Some(content));
         assert!(!doc.lfs);
 
         // Not in the store: no comparison with the pointer, but its recorded size.
         fs::remove_file(store.join(oid)).unwrap();
-        let missing = document(&root, "data.txt", Some("data.txt"), None, None).unwrap();
+        let missing = document(&root, GIT, "data.txt", Some("data.txt"), None, None).unwrap();
         assert!(missing.lfs && missing.base.is_none());
         assert_eq!(missing.base_size, Some(content.len() as u64));
         assert_eq!(missing.text.as_deref(), Some("the real text, edited\n"));
 
         // Without LFS set up, the work tree holds the pointer too: pointers are compared.
         fs::write(root.join("data.txt"), &pointer).unwrap();
-        let plain = document(&root, "data.txt", Some("data.txt"), None, None).unwrap();
+        let plain = document(&root, GIT, "data.txt", Some("data.txt"), None, None).unwrap();
         assert!(!plain.lfs && plain.base.as_deref() == Some(pointer.as_str()));
     }
 
@@ -1820,10 +1933,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = real_path(dir.path());
         fs::write(root.join("a.txt"), "hello\r\n").unwrap();
-        let doc = document(&root, "a.txt", None, None, None).unwrap();
+        let doc = document(&root, GIT, "a.txt", None, None, None).unwrap();
         assert_eq!(doc.text.as_deref(), Some("hello\r\n"));
         assert!(doc.exists && !doc.binary && !doc.too_large);
-        let missing = document(&root, "missing.txt", None, None, None).unwrap();
+        let missing = document(&root, GIT, "missing.txt", None, None, None).unwrap();
         assert!(!missing.exists && missing.text.is_none());
     }
 
@@ -1833,7 +1946,7 @@ mod tests {
         let root = real_path(dir.path());
         let file = fs::File::create(root.join("huge.log")).unwrap();
         file.set_len(MAX_TEXT_BYTES + 1).unwrap();
-        let doc = document(&root, "huge.log", None, None, None).unwrap();
+        let doc = document(&root, GIT, "huge.log", None, None, None).unwrap();
         assert!(doc.exists && doc.too_large && !doc.binary);
         assert!(doc.text.is_none());
     }
@@ -1942,7 +2055,7 @@ mod tests {
             return;
         }
         let (_dir, root) = hostile_repository();
-        let snapshot = snapshot(&root, true).unwrap();
+        let snapshot = git_snapshot(&root).unwrap();
         assert!(snapshot.changes.contains_key("a.txt"));
         assert!(!root.join("FSMONITOR_RAN").exists(), "core.fsmonitor ran");
         assert!(!root.join("FILTER_RAN").exists(), "filter driver ran");

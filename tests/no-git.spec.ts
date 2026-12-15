@@ -13,6 +13,7 @@ test("找不到 Git 时显示提示，并按普通文件夹打开", async ({ pag
     "#pull",
     "#diverged",
     "#publish-label",
+    "#update",
   ])
     await expect(page.locator(id)).toBeHidden();
 });

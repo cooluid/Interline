@@ -28,6 +28,12 @@ chardetng = "0.1"
 sys-locale = "0.3"
 base64 = "0.23"
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "system-proxy"] }
+# Reading `svn status --xml` and `svn info --xml`; already built for Tauri itself.
+quick-xml = { version = "0.42", features = ["serialize"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+percent-encoding = "2"
+# svn's `global-ignores` patterns, in folders it doesn't version; already used by `ignore`.
+globset = "0.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", features = ["apple-native"] }

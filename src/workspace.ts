@@ -5,6 +5,7 @@ import {
   type Project,
   type Snapshot,
 } from "./api";
+import { abilities } from "./vcs";
 
 function samePaths(a: string[], b: string[]) {
   return a.length === b.length && a.every((path, i) => path === b[i]);
@@ -19,6 +20,7 @@ export class Workspace {
   snapshot: Snapshot = emptySnapshot();
   /** What the files scope lists: the tracked files and those `git status` found untracked. */
   files: string[] = [];
+  svnRoots: string[] = [];
   /** Whether `files` stops short of everything in the folder. */
   filesTruncated = false;
   /** Whether the file list is being read for the first time. */
@@ -37,13 +39,18 @@ export class Workspace {
     search: new Set(),
   };
   /** Changed files the user left out of the next commit; new changes start included. */
-  readonly excluded = new Set<string>();
+  private readonly excluded = new Set<string>();
+  private readonly conflictedGroups = new Set<string>();
   // Bumped whenever earlier requests should be ignored once they return.
   private revision = 0;
   private filesRevision = 0;
 
   get root() {
     return this.project?.root;
+  }
+  /** What the interface offers for the open project. */
+  get abilities() {
+    return abilities(this.project?.vcs);
   }
   /** What the file tree lists; the history and search scopes list commits and lines instead. */
   get paths() {
@@ -57,8 +64,13 @@ export class Workspace {
   }
   /** Conflicts and nested repositories are changes that never go into a commit. */
   committable(path: string) {
-    const status = this.change(path)?.status;
-    return !!status && status !== "U" && status !== "N";
+    const change = this.change(path);
+    return (
+      !!change &&
+      change.status !== "U" &&
+      change.status !== "N" &&
+      !(change.group && this.conflictedGroups.has(change.group))
+    );
   }
   /** Worked out once per snapshot: the status bar asks on every keystroke. */
   get committablePaths() {
@@ -72,20 +84,47 @@ export class Workspace {
   }
   private committableFor?: Snapshot;
   private committableCache: string[] = [];
+  /** Files not under version control yet that the user put in the next commit. */
+  private readonly included = new Set<string>();
+  /** Whether a committable file goes in the next commit. Unversioned files start out of it. */
+  private chosen(path: string) {
+    return this.change(path)?.unversioned
+      ? this.included.has(path)
+      : !this.excluded.has(path);
+  }
   get selected() {
-    return this.committablePaths.filter((path) => !this.excluded.has(path));
+    return this.committablePaths.filter((path) => this.chosen(path));
   }
   readonly selection = {
     allows: (path: string) => this.committable(path),
-    has: (path: string) => this.committable(path) && !this.excluded.has(path),
+    has: (path: string) => this.committable(path) && this.chosen(path),
     set: (paths: string[], included: boolean) => {
-      for (const path of paths) {
+      for (const path of this.withGroups(paths)) {
         if (!this.committable(path)) continue;
-        if (included) this.excluded.delete(path);
-        else this.excluded.add(path);
+        const unversioned = !!this.change(path)?.unversioned;
+        const changed = unversioned ? this.included : this.excluded;
+        if (included === unversioned) changed.add(path);
+        else changed.delete(path);
       }
     },
   };
+
+  /**
+   * `paths` and the other files of the folders they go with: in Subversion, a folder deleted,
+   * moved or copied as a whole is committed and discarded with all its files.
+   */
+  withGroups(paths: string[]) {
+    const groups = new Set<string>();
+    for (const path of paths) {
+      const group = this.change(path)?.group;
+      if (group) groups.add(group);
+    }
+    if (!groups.size) return paths;
+    const all = new Set(paths);
+    for (const [path, change] of Object.entries(this.snapshot.changes))
+      if (change.group && groups.has(change.group)) all.add(path);
+    return [...all];
+  }
 
   /** Resolves to null, changing nothing, when another window has the project open. */
   async open(folder: string) {
@@ -95,6 +134,7 @@ export class Workspace {
     ++this.revision;
     ++this.filesRevision;
     this.files = [];
+    this.svnRoots = [];
     this.listed = [];
     this.listedOnce = false;
     this.filesTruncated = false;
@@ -102,8 +142,10 @@ export class Workspace {
     this.toggled.changes.clear();
     this.toggled.files.clear();
     this.toggled.history.clear();
+    this.conflictedGroups.clear();
     this.excluded.clear();
-    this.scope = next.git ? "changes" : "files";
+    this.included.clear();
+    this.scope = abilities(next.vcs).changes ? "changes" : "files";
     return next;
   }
 
@@ -120,8 +162,23 @@ export class Workspace {
     if (stale()) return;
     let changed = JSON.stringify(state) !== JSON.stringify(this.snapshot);
     this.snapshot = state;
-    for (const path of this.excluded)
-      if (!state.changes[path]) this.excluded.delete(path);
+    // Groups can change in a terminal. New members inherit an existing exclusion,
+    // and a conflict prevents the whole operation, including a recursive revert.
+    this.conflictedGroups.clear();
+    const omitted = new Set<string>();
+    for (const path of this.excluded) {
+      const change = this.change(path);
+      if (!change || change.unversioned) this.excluded.delete(path);
+      else if (change.group) omitted.add(change.group);
+    }
+    for (const [path, change] of Object.entries(state.changes)) {
+      if (!change.group) continue;
+      if (change.status === "U") this.conflictedGroups.add(change.group);
+      if (omitted.has(change.group)) this.excluded.add(path);
+    }
+    // A file added to version control in a terminal goes back to being included by default.
+    for (const path of this.included)
+      if (!state.changes[path]?.unversioned) this.included.delete(path);
     if (this.scope === "files") {
       const listing = await api.listFiles(root);
       if (stale()) return;
@@ -135,18 +192,20 @@ export class Workspace {
 
   /**
    * The backend lists only the tracked files of a repository: finding untracked ones means
-   * walking the whole folder, which `git status` has just done for the changes.
+   * walking the whole folder, which `git status` or `svn status` has just done for the changes.
    */
   withUntracked(listed: string[]) {
-    if (!this.project?.git) return listed;
+    if (!this.abilities.changes) return listed;
     const known = new Set(listed);
-    const untracked = Object.entries(this.snapshot.changes)
-      .filter(
-        ([path, change]) =>
-          (change.status === "A" || change.status === "N") && !known.has(path),
-      )
-      .map(([path]) => path);
-    return untracked.length ? listed.concat(untracked) : listed;
+    for (const [path, change] of Object.entries(this.snapshot.changes)) {
+      // Recursive svn info still returns deleted nodes and the source of a move.
+      if (this.snapshot.workingCopy) {
+        if (change.status === "D") known.delete(path);
+        if (change.oldPath) known.delete(change.oldPath);
+      }
+      if (change.status === "A" || change.status === "N") known.add(path);
+    }
+    return [...known];
   }
 
   /** Brings `files` up to date with the last listing and the changes. */
@@ -158,11 +217,14 @@ export class Workspace {
   }
 
   private takeListing(listing: FileListing) {
+    const roots = listing.svnRoots ?? [];
+    const projectsChanged = !samePaths(roots, this.svnRoots);
+    this.svnRoots = roots;
     this.listed = listing.paths;
     this.listedOnce = true;
     const truncated = this.filesTruncated !== listing.truncated;
     this.filesTruncated = listing.truncated;
-    return this.mergeUntracked() || truncated;
+    return this.mergeUntracked() || truncated || projectsChanged;
   }
 
   /**
@@ -194,7 +256,11 @@ export class Workspace {
   setScope(next: Scope, reveal: string) {
     const project = this.project;
     if (!project) return false;
-    if ((next === "changes" || next === "history") && !project.git)
+    const able = abilities(project.vcs);
+    if (
+      (next === "changes" && !able.changes) ||
+      (next === "history" && !able.history)
+    )
       return false;
     if (next === "files") {
       this.filesLoading = !this.listedOnce;
@@ -229,7 +295,8 @@ export class Workspace {
     const { changes } = this.snapshot;
     const paths = new Set(this.files);
     for (const path in changes)
-      if (changes[path].status === "D") paths.delete(path);
+      if (path.endsWith("/")) continue;
+      else if (changes[path].status === "D") paths.delete(path);
       else paths.add(path);
     return paths;
   }

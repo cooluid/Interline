@@ -1,8 +1,9 @@
 import {
-  changeLabel,
+  changeTitle,
   FILE_LIST_LIMIT,
   type EditorChoice,
   type Snapshot,
+  type WorkingCopy,
 } from "./api";
 import { externalEditorKey } from "./external-editor";
 import { button, el, icon } from "./dom";
@@ -17,6 +18,7 @@ import { MarkdownView, type MarkdownHost } from "./markdown-view";
 import { canFetch } from "./auto-fetch";
 import { relativeTime } from "./time";
 import { CommitList } from "./commit-list";
+import { LargeDiffView } from "./large-diff";
 import { HistoryView } from "./history-view";
 import { ScopeTabs } from "./scope-tabs";
 import type { History } from "./history";
@@ -53,6 +55,7 @@ function statusText(
   if (doc.saving) return t("status.saving");
   if (doc.conflicted) return t("status.conflict");
   if (doc.dirty) return t("status.unsaved");
+  if (doc.file?.large) return t("large.title");
   if (doc.file)
     return doc.file.exists ? t("status.saved") : t("status.deleted");
   if (workspace.project) return t("status.watching");
@@ -66,7 +69,10 @@ function encodingName(encoding: string, bom: boolean) {
 }
 
 function fileNote(workspace: Workspace, doc: DocumentSession) {
-  if (workspace.change(doc.path)?.status === "N") return t("note.nested");
+  if (workspace.change(doc.path)?.status === "N")
+    return workspace.project?.vcs === "svn"
+      ? t("note.nested.svn")
+      : t("note.nested");
   if (doc.file?.directory) return t("note.directory");
   return "";
 }
@@ -87,6 +93,7 @@ function fileInfo(
     size: file.size ?? null,
     baseSize: file.baseSize ?? null,
     tooLarge: file.tooLarge,
+    limitMb: file.limitMb,
     lfs: file.lfs,
   };
 }
@@ -106,6 +113,8 @@ function treeMessage(workspace: Workspace, commits: History) {
     return t("tree.truncated", {
       count: FILE_LIST_LIMIT.toLocaleString(currentLocale()),
     });
+  if (workspace.snapshot.changesTruncated)
+    return t("tree.unversionedTruncated");
   if (!workspace.project || workspace.paths.length) return "";
   return workspace.scope === "changes"
     ? t("tree.noChanges")
@@ -121,6 +130,19 @@ function label(id: string, text: string) {
 /** When the repository last fetched, as "last fetched 5 minutes ago". */
 function fetchedWhen(at: number | null) {
   return at ? t("fetch.last", { time: relativeTime(at) }) : t("fetch.never");
+}
+
+/**
+ * How a Subversion working copy is named in place of a branch: where it is in the repository
+ * (such as `trunk`, or the repository's name at its root), and its revision.
+ */
+function workingCopyName({ url, relativeUrl, revision }: WorkingCopy) {
+  const path =
+    relativeUrl.replace(/^\^\/?/, "") ||
+    url.replace(/\/+$/, "").split("/").pop() ||
+    url;
+  const name = decodeURIComponent(path);
+  return revision === null ? name : `${name} · r${revision}`;
 }
 
 /** Keep counts inside their corresponding controls. Tooltips retain the exact count. */
@@ -191,6 +213,12 @@ export class View {
   readonly markdownView: MarkdownView;
   readonly commitList: CommitList;
   readonly historyView: HistoryView;
+  readonly large = new LargeDiffView(el("working-large"), false);
+  get activeLarge() {
+    return this.workspace.scope === "history"
+      ? this.historyView.large
+      : this.large;
+  }
   readonly scopeTabs = new ScopeTabs();
   private previewKind?: string;
 
@@ -206,6 +234,7 @@ export class View {
       more: actions.moreCommits,
     });
     this.historyView = new HistoryView({
+      root: () => workspace.root,
       selectFile: actions.selectCommitFile,
       toggle: (path) => {
         const toggled = workspace.toggled.history;
@@ -233,7 +262,9 @@ export class View {
     const note = pictures || info ? "" : fileNote(workspace, doc);
     el("file-note").textContent = note;
     el("file-note").hidden = !note;
-    el("editor").hidden = !!note || !!pictures || !!info || !!markdown;
+    this.large.show(workspace.root, file?.large);
+    el("editor").hidden =
+      !!file?.large || !!note || !!pictures || !!info || !!markdown;
     el("image-view").hidden = !pictures;
     el("markdown-view").hidden = !markdown;
     el("file-info").hidden = !info;
@@ -250,7 +281,7 @@ export class View {
       !!file?.exists &&
       !file.directory &&
       change?.status !== "N" &&
-      (!!editor || (file.tooLarge && !file.binary));
+      (!!editor || !!file.large || (file.tooLarge && !file.binary));
     el("file-tools").hidden = history || (!editor && !discardable && !openable);
     button("open-external").hidden = !openable;
     if (external)
@@ -276,14 +307,17 @@ export class View {
       dirty || doc.conflicted || !!operations.running,
     );
     el("conflict").hidden = !doc.conflicted;
+    el("svn-conflict").hidden =
+      !workspace.abilities.resolve || change?.status !== "U";
+    button("resolve").disabled = operations.busy;
 
     const badge = el("change-label");
-    badge.textContent = change ? changeLabel(change.status) : "";
+    badge.textContent = change ? changeTitle(change) : "";
     badge.className = change ? "b-" + change.status : "";
     badge.hidden = !change;
 
     el("diff-mode").hidden =
-      (!change && !(workspace.project?.git && dirty)) || !!file?.lfs;
+      (!change && !(workspace.abilities.changes && dirty)) || !!file?.lfs;
     el("lfs-notice").hidden = !editor || !file?.lfs;
     el("edit-mode").hidden = !!file && !file.exists;
     this.previewButton(editor ? doc.previewKind : undefined);
@@ -303,6 +337,7 @@ export class View {
       !file ||
       !file.exists ||
       file.tooLarge ||
+      !!file.large ||
       file.directory ||
       !!doc.images ||
       (file.binary && !!fileKind(doc.path));
@@ -328,7 +363,7 @@ export class View {
     } else {
       el("cursor").textContent = "";
     }
-    this.git();
+    this.versionControl();
   }
 
   /** The third view button: Image for SVG, Preview for Markdown, hidden otherwise. */
@@ -378,17 +413,18 @@ export class View {
   }
 
   /** The commit panel and the branch bar. */
-  private git() {
+  private versionControl() {
     const { workspace, operations } = this;
     const { project, scope, snapshot } = workspace;
-    const repository = !!project?.git;
+    const able = workspace.abilities;
     const busy = operations.busy;
     button("open").disabled = busy;
     button("welcome-open").disabled = busy;
 
     const total = workspace.committablePaths.length;
-    const chosen = workspace.selected.length;
-    el("commit-panel").hidden = !repository || scope !== "changes" || !total;
+    const selected = workspace.selected;
+    const chosen = selected.length;
+    el("commit-panel").hidden = !able.changes || scope !== "changes" || !total;
     const all = el<HTMLInputElement>("select-all");
     all.checked = total > 0 && chosen === total;
     all.indeterminate = chosen > 0 && chosen < total;
@@ -408,23 +444,44 @@ export class View {
       operations.running === "commit"
         ? operationLabels("commit")
         : chosen
-          ? t("commit.files", { count: chosen })
+          ? t(
+              snapshot.workingCopy
+                ? selected.some((path) => path.endsWith("/"))
+                  ? "svn.items"
+                  : "commit.server"
+                : "commit.files",
+              {
+                count: chosen,
+              },
+            )
           : t("commit.button");
 
     const branch = el("branch");
-    branch.textContent =
-      snapshot.branch === DETACHED
+    const copy = snapshot.workingCopy;
+    branch.textContent = copy
+      ? workingCopyName(copy)
+      : snapshot.branch === DETACHED
         ? t("branch.detached")
         : snapshot.branch || (project ? t("branch.folder") : t("branch.local"));
     const switcher = button("branch-button");
-    switcher.disabled = !repository || busy;
-    switcher.title =
-      (snapshot.branch === DETACHED ? t("branch.detachedHint") + "\n" : "") +
-      t("branches.title", { branch: branch.textContent ?? "" });
-    renderBranchActions(snapshot, repository, busy);
+    switcher.disabled = !able.branches || busy;
+    switcher.title = copy
+      ? t("workingCopy.title", {
+          url: copy.url,
+          revision: copy.revision ?? "?",
+        })
+      : (snapshot.branch === DETACHED ? t("branch.detachedHint") + "\n" : "") +
+        t("branches.title", { branch: branch.textContent ?? "" });
+    renderBranchActions(snapshot, able.remotes, busy);
+    button("properties").hidden = !able.properties;
+    button("properties").disabled = busy;
+    const update = button("update");
+    update.hidden = !able.update;
+    update.disabled = busy;
+    label("update", t("update.title"));
     const fetch = button("fetch");
     const background = this.actions.backgroundFetch();
-    fetch.hidden = !canFetch(snapshot, repository);
+    fetch.hidden = !canFetch(snapshot, able.remotes);
     const fetching = operations.running === "fetch" || background.running;
     fetch.classList.toggle("spinning", fetching);
     fetch.disabled = busy || background.running;
@@ -445,9 +502,10 @@ export class View {
     el("history").classList.toggle("active", scope === "history");
     el("search").classList.toggle("active", scope === "search");
     this.scopeTabs.show(el(scope), project?.root);
-    button("changes").disabled = !project?.git;
+    const able = workspace.abilities;
+    button("changes").disabled = !able.changes;
     button("files").disabled = !project;
-    button("history").disabled = !project?.git;
+    button("history").disabled = !able.history;
     button("search").disabled = !project;
     el("tree").hidden = scope === "history" || scope === "search";
     el("commit-list").hidden = scope !== "history";
@@ -455,7 +513,7 @@ export class View {
     el("search-results").hidden = scope !== "search";
     const listView = preferences().changesView === "list";
     const viewToggle = button("changes-view");
-    viewToggle.hidden = !project?.git;
+    viewToggle.hidden = !able.changes;
     viewToggle.classList.toggle("unused", scope !== "changes");
     // Like VS Code, the button shows the view it switches to.
     viewToggle.replaceChildren(icon(listView ? "tree" : "list"));
@@ -471,7 +529,7 @@ export class View {
       defaultOpen: scope === "changes",
       toggled: workspace.toggled[scope],
       selection:
-        scope === "changes" && project?.git
+        scope === "changes" && able.changes
           ? {
               allows: workspace.selection.allows,
               has: workspace.selection.has,
@@ -482,6 +540,8 @@ export class View {
             }
           : undefined,
       locked: !!this.operations.running,
+      vcs: project?.vcs ?? null,
+      svnRoots: workspace.svnRoots,
       flat: scope === "changes" && listView,
       select: this.actions.select,
       toggle: this.actions.toggle,
@@ -495,12 +555,20 @@ export class View {
     el("file-location").hidden = !doc.path || history;
     if (history) this.history();
     const clean = scope === "changes" && !paths.length;
-    el("empty-title").textContent = clean
-      ? t("empty.clean")
-      : t("empty.choose");
-    el("empty-detail").textContent = clean
-      ? t("empty.cleanDetail")
-      : t("empty.chooseDetail", { key: quickOpenKey });
+    const props =
+      scope === "changes" &&
+      paths.length > 0 &&
+      paths.every((path) => path.endsWith("/"));
+    el("empty-title").textContent = props
+      ? t("svn.properties")
+      : clean
+        ? t("empty.clean")
+        : t("empty.choose");
+    el("empty-detail").textContent = props
+      ? t("svn.note")
+      : clean
+        ? t("empty.cleanDetail")
+        : t("empty.chooseDetail", { key: quickOpenKey });
     el("browse").hidden = scope === "files";
     this.status();
   }

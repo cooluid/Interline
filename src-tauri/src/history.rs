@@ -4,9 +4,10 @@
 //! Like reading changes, this never runs programs the repository names: signatures are not
 //! checked, and diffs only compare names, never through diff drivers or text conversions.
 
+use crate::vcs::Repository;
 use crate::workspace::{
     decode_copies, git, image_copy, read_blob, relative, resolve_lfs, Contents, Document, Images,
-    MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
+    MAX_IMAGE_BYTES,
 };
 use serde::Serialize;
 use std::collections::HashSet;
@@ -269,6 +270,7 @@ pub fn commit(root: &Path, hash: &str) -> Result<CommitDetails, String> {
 
 /// Where one file of a commit is: its path then, its path in the parent, and that parent.
 pub struct Version<'a> {
+    pub deleted: bool,
     pub hash: &'a str,
     pub path: &'a str,
     pub old_path: Option<&'a str>,
@@ -288,7 +290,15 @@ impl Version<'_> {
         Ok(())
     }
 
-    fn read(&self, root: &Path, limit: u64) -> Result<(Contents, Option<Contents>), String> {
+    fn read(
+        &self,
+        root: &Path,
+        repo: &Repository,
+        limit: u64,
+    ) -> Result<(Contents, Option<Contents>), String> {
+        if let Repository::Svn(wc) = repo {
+            return wc.copies(self, limit);
+        }
         self.checked()?;
         // Files kept by Git LFS are shown as LFS stores them, where it has them here.
         let current = resolve_lfs(root, read_blob(root, self.hash, self.path, limit)?, limit);
@@ -305,14 +315,19 @@ impl Version<'_> {
 }
 
 /// A file as of a commit and as of its parent, decoded like a file in the work tree.
-pub fn document(root: &Path, version: &Version) -> Result<Document, String> {
-    let (current, base) = version.read(root, MAX_TEXT_BYTES)?;
-    decode_copies(current, base, None)
+pub fn document(root: &Path, repo: &Repository, version: &Version) -> Result<Document, String> {
+    let limit = crate::large_diff::limit(version.path);
+    let (current, base) = version.read(root, repo, limit)?;
+    let mut doc = decode_copies(current, base, None)?;
+    if doc.too_large {
+        doc.limit_mb = Some(limit / (1024 * 1024));
+    }
+    Ok(doc)
 }
 
 /// A picture as of a commit and as of its parent.
-pub fn images(root: &Path, version: &Version) -> Result<Images, String> {
-    let (current, base) = version.read(root, MAX_IMAGE_BYTES)?;
+pub fn images(root: &Path, repo: &Repository, version: &Version) -> Result<Images, String> {
+    let (current, base) = version.read(root, repo, MAX_IMAGE_BYTES)?;
     Ok(Images {
         stamp: version.hash.to_owned(),
         unchanged: false,
@@ -438,7 +453,9 @@ mod tests {
 
         let changed = document(
             &root,
+            &Repository::Git,
             &Version {
+                deleted: false,
                 hash: &second,
                 path: "a.txt",
                 old_path: None,
@@ -452,7 +469,9 @@ mod tests {
         );
         let deleted = document(
             &root,
+            &Repository::Git,
             &Version {
+                deleted: false,
                 hash: &third,
                 path: "b.bin",
                 old_path: None,
@@ -466,7 +485,9 @@ mod tests {
         assert!(commit(&root, "--output=/tmp/x").is_err());
         assert!(document(
             &root,
+            &Repository::Git,
             &Version {
+                deleted: false,
                 hash: &second,
                 path: "../outside",
                 old_path: None,

@@ -372,3 +372,16 @@ test("最近打开的项目可以在新窗口中打开，也可以从列表中�
   await expect(third).toHaveCount(0);
   await expect(recent.getByRole("button", { name: /^Fixture/ })).toBeVisible();
 });
+
+test("从普通文件夹单独打开直接下级的 SVN 工作副本", async ({ page }) => {
+  await openFixture(page, "?git-missing&children");
+  const row = page.locator('#tree [data-path="child"]');
+  await expect(row.locator(".tree-badge")).toHaveText("SVN");
+  const action = "在新窗口打开 SVN 工作副本";
+  expect(await menuOf(page, row)).toContain(action);
+  await choose(page, action);
+  await expect
+    .poll(() => lastCall(page, "new_window"))
+    .toEqual({ path: "/interline-test/child" });
+  await expect(page.locator("#branch")).toHaveText("本地文件夹");
+});

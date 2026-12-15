@@ -1,6 +1,8 @@
 import {
   api,
   type ChangeStatus,
+  type PropertyEdit,
+  type Resolution,
   type SwitchTarget,
   type Switched,
 } from "./api";
@@ -9,7 +11,15 @@ import type { DocumentSession } from "./document-session";
 import type { Workspace } from "./workspace";
 
 export type OperationKind =
-  "commit" | "push" | "pull" | "fetch" | "switch" | "discard";
+  | "commit"
+  | "push"
+  | "pull"
+  | "fetch"
+  | "update"
+  | "switch"
+  | "discard"
+  | "property"
+  | "resolve";
 
 /** What the status bar says while an operation runs. */
 export const operationLabels = (kind: OperationKind) => t(`operation.${kind}`);
@@ -38,8 +48,10 @@ function discardManyQuestion(
   const added = changes.filter(([, status]) => status === "A").length;
   const deleted = changes.filter(([, status]) => status === "D").length;
   // Deleted files are not on disk; the backend trashes the others, several as one folder.
-  const onDisk = count - deleted;
+  const properties = changes.filter(([path]) => path.endsWith("/")).length;
+  const onDisk = count - deleted - properties;
   const notes = [
+    properties ? t("svn.revertMany", { count: properties }) : "",
     added ? t("discard.many.added", { count: added }) : "",
     deleted ? t("discard.many.deleted", { count: deleted }) : "",
     onDisk > 1
@@ -78,7 +90,7 @@ export interface OperationHost {
   trashName(): string;
 }
 
-/** Commit, push, pull and discard, one at a time. */
+/** Commit, push, pull, update and discard, one at a time. */
 export class Operations {
   running?: OperationKind;
   cancelling = false;
@@ -96,7 +108,8 @@ export class Operations {
   /** Discarding and switching branches are quick, and stopping them midway is not safe. */
   get cancellable() {
     return (
-      !!this.running && this.running !== "discard" && this.running !== "switch"
+      !!this.running &&
+      !["discard", "switch", "property", "resolve"].includes(this.running)
     );
   }
 
@@ -115,12 +128,8 @@ export class Operations {
 
   /** A file's change, if it can be discarded. */
   discardableAt(path: string) {
-    const change = this.workspace.change(path);
-    return this.workspace.project?.git &&
-      change &&
-      change.status !== "U" &&
-      change.status !== "N"
-      ? change
+    return this.workspace.abilities.changes && this.workspace.committable(path)
+      ? this.workspace.change(path)
       : undefined;
   }
 
@@ -151,7 +160,11 @@ export class Operations {
 
   /** Saves the open file's draft first, after asking, if it is among `paths`. */
   async saveSelectedDraft(paths: string[], next: "commit" | "generate") {
-    if (!this.doc.dirty || !paths.includes(this.doc.path)) return true;
+    return !paths.includes(this.doc.path) || this.saveDraft(next);
+  }
+
+  private async saveDraft(next: "commit" | "generate" | "update" | "resolve") {
+    if (!this.doc.dirty) return true;
     const save = await this.host.confirm(
       t(`draft.${next}.question`, { name: this.doc.name }),
       t(`draft.${next}.ok`),
@@ -159,6 +172,18 @@ export class Operations {
     if (!save) return false;
     await this.doc.save();
     return !this.doc.dirty;
+  }
+
+  async prepareConflict(path: string) {
+    return !this.busy && (this.doc.path !== path || this.saveDraft("resolve"));
+  }
+  resolve(path: string, stamp: string, resolution: Resolution) {
+    return this.run("resolve", (root) =>
+      api.resolveConflict(root, path, stamp, resolution),
+    );
+  }
+  setProperty(path: string, edit: PropertyEdit) {
+    return this.run("property", (root) => api.setProperty(root, path, edit));
   }
 
   async commit(message: string) {
@@ -181,6 +206,15 @@ export class Operations {
 
   fetch() {
     return this.run("fetch", (root) => api.fetchRemote(root));
+  }
+
+  /** Updates a Subversion working copy from its server; files it leaves conflicted are named. */
+  async update() {
+    if (this.busy || !(await this.saveDraft("update"))) return false;
+    return this.run("update", async (root) => {
+      const warning = await api.updateWorkingCopy(root);
+      if (warning) this.host.notify(warning);
+    });
   }
 
   /**
@@ -236,9 +270,22 @@ export class Operations {
   }
 
   /** Discards a file's change, after asking; by default the open file's. */
-  async discard(path = this.doc.path) {
-    const change = this.discardableAt(path);
-    if (!change || this.busy) return false;
+  discard(path = this.doc.path) {
+    return this.discardMany([path]);
+  }
+
+  private async discardOne(path: string) {
+    const change = this.workspace.change(path)!;
+    if (path.endsWith("/")) {
+      if (
+        !(await this.host.confirm(
+          t("svn.revertQuestion", { path }),
+          t("discard.changes"),
+        ))
+      )
+        return false;
+      return this.run("discard", (root) => api.discardChanges(root, [path]));
+    }
     const name = path.slice(path.lastIndexOf("/") + 1);
     const open = path === this.doc.path;
     const trash = this.host.trashName();
@@ -270,10 +317,10 @@ export class Operations {
   }
 
   /** Discards the changes of several files at once, after asking; one is asked as `discard`. */
-  async discardMany(paths: string[]) {
-    const chosen = this.discardableOf(paths);
+  async discardMany(paths: string[]): Promise<boolean> {
+    const chosen = this.discardableOf(this.workspace.withGroups(paths));
     if (this.busy || !chosen.length) return false;
-    if (chosen.length === 1) return this.discard(chosen[0]);
+    if (chosen.length === 1) return this.discardOne(chosen[0]);
     const open = chosen.includes(this.doc.path);
     const question = discardManyQuestion(
       chosen.map((path) => [path, this.workspace.change(path)!.status]),

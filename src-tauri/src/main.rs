@@ -5,6 +5,7 @@ mod branches;
 mod default_app;
 mod editors;
 mod history;
+mod large_diff;
 mod links;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -12,8 +13,10 @@ mod model;
 mod repository;
 mod search;
 mod search_path;
+mod svn;
 mod text;
 mod update;
+mod vcs;
 mod watch;
 mod workspace;
 
@@ -27,6 +30,7 @@ use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, Emitter, EventTarget, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent,
 };
+use vcs::{Repository, Vcs};
 
 /// The id of the menu item that opens the settings.
 const SETTINGS_MENU: &str = "settings";
@@ -45,13 +49,14 @@ fn broken_state() -> &'static str {
 }
 
 struct OpenProject {
+    working_diff: Arc<large_diff::Slot>,
+    history_diff: Arc<large_diff::Slot>,
     root: PathBuf,
-    git: bool,
+    repository: Option<Repository>,
     _watcher: watch::ProjectWatcher,
 }
 
-/// What one window has open. Each window works on its own project.
-/// A Git operation in progress, and whether the app started it by itself.
+/// A version control operation in progress, and whether the app started it by itself.
 struct Running {
     cancel: Arc<AtomicBool>,
     background: bool,
@@ -60,7 +65,7 @@ struct Running {
 #[derive(Default)]
 struct WindowState {
     project: Mutex<Option<OpenProject>>,
-    /// The Git operation in progress; at most one runs at a time.
+    /// The version control operation in progress; at most one runs at a time.
     operation: Mutex<Option<Running>>,
     /// What the window shows first, until its page has asked.
     pending: Mutex<Pending>,
@@ -99,13 +104,23 @@ struct OpenRequest {
 }
 
 impl WindowState {
-    fn current(&self, root: &str) -> Result<(PathBuf, bool), String> {
+    fn current(&self, root: &str) -> Result<(PathBuf, Option<Repository>), String> {
+        self.with_project(root, |project| {
+            (project.root.clone(), project.repository.clone())
+        })
+    }
+
+    fn with_project<T>(
+        &self,
+        root: &str,
+        read: impl FnOnce(&OpenProject) -> T,
+    ) -> Result<T, String> {
         let guard = self.project.lock().map_err(|_| broken_state())?;
         let project = guard
             .as_ref()
             .filter(|p| p.root == Path::new(root))
             .ok_or(tr!("项目已切换", "Another project is open now"))?;
-        Ok((project.root.clone(), project.git))
+        Ok(read(project))
     }
 
     /// Starts the window's page: the project and file it opens first. While the window is held
@@ -150,7 +165,7 @@ impl Session {
         Ok(windows.entry(label.to_owned()).or_default().clone())
     }
 
-    fn current(&self, label: &str, root: &str) -> Result<(PathBuf, bool), String> {
+    fn current(&self, label: &str, root: &str) -> Result<(PathBuf, Option<Repository>), String> {
         self.window(label)?.current(root)
     }
 
@@ -341,7 +356,7 @@ fn open_window(
 struct Opened {
     root: String,
     name: String,
-    git: bool,
+    vcs: Option<Vcs>,
     warning: Option<String>,
 }
 
@@ -360,11 +375,7 @@ async fn blocking<T: Send + 'static>(
 }
 
 fn another_running() -> String {
-    tr!(
-        "另一个 Git 操作还没有完成",
-        "Another Git operation is still running"
-    )
-    .into()
+    tr!("另一个操作还没有完成", "Another operation is still running").into()
 }
 
 /// How long a fetch the app started by itself may take before it gives up.
@@ -402,24 +413,20 @@ async fn claim(state: &WindowState, background: bool) -> Result<Option<Arc<Atomi
     }
 }
 
-/// Runs a Git operation that `cancel_operation` can stop. Resolves to None when it was a
+/// Runs an operation that `cancel_operation` can stop. Resolves to None when it was a
 /// background one and something else was running.
 async fn run_operation<T: Send + 'static>(
     window: &tauri::Window,
     state: &Session,
     root: &str,
     background: bool,
-    job: impl FnOnce(&Repo) -> Result<T, String> + Send + 'static,
+    job: impl FnOnce(vcs::Client) -> Result<T, String> + Send + 'static,
 ) -> Result<Option<T>, String> {
     let state = state.window(window.label())?;
-    let (dir, git) = state.current(root)?;
-    if !git {
-        return Err(tr!(
-            "这个文件夹不是 Git 仓库",
-            "This folder is not a Git repository"
-        )
-        .into());
-    }
+    let (dir, repository) = state.current(root)?;
+    let Some(repository) = repository else {
+        return Err(vcs::unversioned_folder());
+    };
     let Some(cancel) = claim(&state, background).await? else {
         return Ok(None);
     };
@@ -430,23 +437,33 @@ async fn run_operation<T: Send + 'static>(
             limit.store(true, Ordering::Relaxed);
         });
     }
-    let result = blocking(move || job(&Repo::new(&dir, &cancel))).await;
+    let result = blocking(move || job(repository.client(&dir, &cancel))).await;
     if let Ok(mut running) = state.operation.lock() {
         *running = None;
     }
     result.map(Some)
 }
 
-/// Runs a user-started Git operation that `cancel_operation` can stop.
+/// Runs a user-started operation that `cancel_operation` can stop.
 async fn operation<T: Send + 'static>(
+    window: &tauri::Window,
+    state: &Session,
+    root: &str,
+    job: impl FnOnce(vcs::Client) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    run_operation(window, state, root, false, job)
+        .await?
+        .ok_or_else(another_running)
+}
+
+/// Runs a user-started operation that only Git has, such as pushing.
+async fn git_operation<T: Send + 'static>(
     window: &tauri::Window,
     state: &Session,
     root: &str,
     job: impl FnOnce(&Repo) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    run_operation(window, state, root, false, job)
-        .await?
-        .ok_or_else(another_running)
+    operation(window, state, root, move |work| job(work.git()?)).await
 }
 
 /// Opens a project in the calling window. Resolves to null when another window already has
@@ -465,9 +482,11 @@ async fn open_project(
     let label = window.label().to_owned();
     let app = window.app_handle().clone();
     let watched = project.root.clone();
-    let git = project.git;
+    let repository = project.vcs.map(|vcs| Repository::open(vcs, &project.root));
+    let watching = repository.clone();
     let watcher = blocking(move || {
-        watch::ProjectWatcher::start(watched.clone(), cfg!(target_os = "linux"), git, move || {
+        let linux = cfg!(target_os = "linux");
+        watch::ProjectWatcher::start(watched.clone(), linux, watching, move || {
             let target = EventTarget::webview_window(label.as_str());
             let _ = app.emit_to(target, "workspace-changed", &watched);
         })
@@ -481,7 +500,7 @@ async fn open_project(
             .unwrap_or(root.as_os_str())
             .to_string_lossy()
             .into_owned(),
-        git: project.git,
+        vcs: project.vcs,
         warning: project.warning,
     };
     *state
@@ -489,8 +508,10 @@ async fn open_project(
         .project
         .lock()
         .map_err(|_| broken_state())? = Some(OpenProject {
+        working_diff: Arc::default(),
+        history_diff: Arc::default(),
         root,
-        git: project.git,
+        repository,
         _watcher: watcher,
     });
     // Names the window in the Window menu and in Mission Control.
@@ -594,8 +615,8 @@ async fn read_changes(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<workspace::Snapshot, String> {
-    let (path, git) = state.current(window.label(), &root)?;
-    blocking(move || workspace::snapshot(&path, git)).await
+    let (path, repository) = state.current(window.label(), &root)?;
+    blocking(move || vcs::snapshot(&path, repository.as_ref())).await
 }
 
 #[tauri::command]
@@ -604,8 +625,8 @@ async fn list_files(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<workspace::FileListing, String> {
-    let (path, git) = state.current(window.label(), &root)?;
-    blocking(move || workspace::files(&path, git)).await
+    let (path, repository) = state.current(window.label(), &root)?;
+    blocking(move || vcs::files(&path, repository.as_ref())).await
 }
 
 #[tauri::command]
@@ -618,14 +639,59 @@ async fn read_document(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<workspace::Document, String> {
-    let (dir, _) = state.current(window.label(), &root)?;
+    let (dir, vcs, slot) = state.window(window.label())?.with_project(&root, |p| {
+        (
+            p.root.clone(),
+            p.repository.as_ref().map(Repository::vcs),
+            p.working_diff.clone(),
+        )
+    })?;
+    let id = large_diff::request_id();
     blocking(move || {
-        workspace::document(
+        let doc = workspace::document(
             &dir,
+            vcs,
             &path,
             base_path.as_deref(),
             encoding.as_deref(),
             known.as_deref(),
+        )?;
+        slot.present(id, doc)
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+struct PageRequest {
+    history: bool,
+    id: usize,
+    start: usize,
+    query: String,
+    major: bool,
+    expanded: bool,
+}
+
+#[tauri::command]
+async fn read_diff_page(
+    root: String,
+    request: PageRequest,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<large_diff::Page, String> {
+    let slot = state.window(window.label())?.with_project(&root, |p| {
+        if request.history {
+            p.history_diff.clone()
+        } else {
+            p.working_diff.clone()
+        }
+    })?;
+    blocking(move || {
+        slot.page(
+            request.id,
+            request.start,
+            &request.query,
+            request.major,
+            request.expanded,
         )
     })
     .await
@@ -640,8 +706,10 @@ async fn read_images(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<workspace::Images, String> {
-    let (dir, _) = state.current(window.label(), &root)?;
-    blocking(move || workspace::images(&dir, &path, base_path.as_deref(), known.as_deref())).await
+    let (dir, repository) = state.current(window.label(), &root)?;
+    let vcs = repository.as_ref().map(Repository::vcs);
+    blocking(move || workspace::images(&dir, vcs, &path, base_path.as_deref(), known.as_deref()))
+        .await
 }
 
 #[tauri::command]
@@ -677,7 +745,7 @@ async fn search_files(
     state: State<'_, Session>,
 ) -> Result<Option<search::Results>, String> {
     let state = state.window(window.label())?;
-    let (dir, git) = state.current(&root)?;
+    let (dir, repository) = state.current(&root)?;
     let cancel = Arc::new(AtomicBool::new(false));
     let previous = state
         .search
@@ -688,7 +756,7 @@ async fn search_files(
         previous.store(true, Ordering::Relaxed);
     }
     let flag = cancel.clone();
-    let result = blocking(move || search::search(&dir, git, &query, &flag)).await;
+    let result = blocking(move || search::search(&dir, repository.as_ref(), &query, &flag)).await;
     if let Ok(mut search) = state.search.lock() {
         if search.as_ref().is_some_and(|now| Arc::ptr_eq(now, &cancel)) {
             *search = None;
@@ -703,17 +771,20 @@ fn cancel_search(window: tauri::Window, state: State<'_, Session>) -> Result<(),
     Ok(())
 }
 
+fn versioned(
+    window: &tauri::Window,
+    state: &Session,
+    root: &str,
+) -> Result<(PathBuf, Repository), String> {
+    let (dir, repo) = state.current(window.label(), root)?;
+    Ok((dir, repo.ok_or_else(vcs::unversioned_folder)?))
+}
+
 /// The project of the calling window, which must be a Git repository.
 fn repository_of(window: &tauri::Window, state: &Session, root: &str) -> Result<PathBuf, String> {
-    let (dir, git) = state.current(window.label(), root)?;
-    if git {
-        Ok(dir)
-    } else {
-        Err(tr!(
-            "这个文件夹不是 Git 仓库",
-            "This folder is not a Git repository"
-        )
-        .into())
+    match state.current(window.label(), root)? {
+        (dir, Some(Repository::Git)) => Ok(dir),
+        _ => Err(vcs::git_only()),
     }
 }
 
@@ -721,12 +792,13 @@ fn repository_of(window: &tauri::Window, state: &Session, root: &str) -> Result<
 async fn read_log(
     root: String,
     skip: usize,
+    before: Option<String>,
     limit: usize,
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<history::LogPage, String> {
-    let dir = repository_of(&window, &state, &root)?;
-    blocking(move || history::log(&dir, skip, limit.clamp(1, 500))).await
+    let (dir, repo) = versioned(&window, &state, &root)?;
+    blocking(move || repo.log(&dir, skip, before.as_deref(), limit.clamp(1, 500))).await
 }
 
 #[tauri::command]
@@ -736,14 +808,16 @@ async fn read_commit(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<history::CommitDetails, String> {
-    let dir = repository_of(&window, &state, &root)?;
-    blocking(move || history::commit(&dir, &hash)).await
+    let (dir, repo) = versioned(&window, &state, &root)?;
+    blocking(move || repo.details(&dir, &hash)).await
 }
 
 /// Where a file of a commit is, as the page names it.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CommitPath {
+    #[serde(default)]
+    deleted: bool,
     hash: String,
     path: String,
     old_path: Option<String>,
@@ -753,6 +827,7 @@ struct CommitPath {
 impl CommitPath {
     fn version(&self) -> history::Version<'_> {
         history::Version {
+            deleted: self.deleted,
             hash: &self.hash,
             path: &self.path,
             old_path: self.old_path.as_deref(),
@@ -768,8 +843,12 @@ async fn read_commit_document(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<workspace::Document, String> {
-    let dir = repository_of(&window, &state, &root)?;
-    blocking(move || history::document(&dir, &file.version())).await
+    let (dir, repo, slot) = state.window(window.label())?.with_project(&root, |p| {
+        (p.root.clone(), p.repository.clone(), p.history_diff.clone())
+    })?;
+    let repo = repo.ok_or_else(vcs::unversioned_folder)?;
+    let id = large_diff::request_id();
+    blocking(move || slot.present(id, history::document(&dir, &repo, &file.version())?)).await
 }
 
 #[tauri::command]
@@ -779,8 +858,8 @@ async fn read_commit_images(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<workspace::Images, String> {
-    let dir = repository_of(&window, &state, &root)?;
-    blocking(move || history::images(&dir, &file.version())).await
+    let (dir, repo) = versioned(&window, &state, &root)?;
+    blocking(move || history::images(&dir, &repo, &file.version())).await
 }
 
 #[tauri::command]
@@ -801,7 +880,7 @@ async fn switch_branch(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<repository::Switched, String> {
-    operation(&window, &state, &root, move |repo| {
+    git_operation(&window, &state, &root, move |repo| {
         repository::switch(repo, &target, leave)
     })
     .await
@@ -813,7 +892,7 @@ async fn prune_worktrees(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<(), String> {
-    operation(&window, &state, &root, repository::prune_worktrees).await
+    git_operation(&window, &state, &root, repository::prune_worktrees).await
 }
 
 #[tauri::command]
@@ -911,8 +990,8 @@ async fn commit_changes(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<Option<String>, String> {
-    operation(&window, &state, &root, move |repo| {
-        repository::commit(repo, &paths, &message)
+    operation(&window, &state, &root, move |client| {
+        client.commit(&paths, &message)
     })
     .await
 }
@@ -923,7 +1002,7 @@ async fn push_branch(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<(), String> {
-    operation(&window, &state, &root, repository::push).await
+    git_operation(&window, &state, &root, repository::push).await
 }
 
 #[tauri::command]
@@ -932,7 +1011,7 @@ async fn fetch_remote(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<(), String> {
-    operation(&window, &state, &root, repository::fetch).await
+    git_operation(&window, &state, &root, repository::fetch).await
 }
 
 /// A fetch the app starts by itself. Resolves to false when it did not run because another
@@ -943,13 +1022,9 @@ async fn fetch_in_background(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<bool, String> {
-    Ok(run_operation(
-        &window,
-        &state,
-        &root,
-        true,
-        repository::fetch_in_background,
-    )
+    Ok(run_operation(&window, &state, &root, true, |work| {
+        repository::fetch_in_background(work.git()?)
+    })
     .await?
     .is_some())
 }
@@ -960,7 +1035,69 @@ async fn pull_branch(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<(), String> {
-    operation(&window, &state, &root, repository::pull).await
+    git_operation(&window, &state, &root, repository::pull).await
+}
+
+#[tauri::command]
+async fn read_properties(
+    root: String,
+    path: String,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<svn::Properties, String> {
+    let (_, repo) = versioned(&window, &state, &root)?;
+    blocking(move || svn::properties(repo.svn()?, &path)).await
+}
+
+#[tauri::command]
+async fn set_property(
+    root: String,
+    path: String,
+    edit: svn::PropertyEdit,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<(), String> {
+    operation(&window, &state, &root, move |client| {
+        svn::set_property(client.svn()?, &path, edit)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_conflict(
+    root: String,
+    path: String,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<svn::Conflict, String> {
+    let (_, repo) = versioned(&window, &state, &root)?;
+    blocking(move || svn::conflict(repo.svn()?, &path)).await
+}
+
+#[tauri::command]
+async fn resolve_conflict(
+    root: String,
+    path: String,
+    stamp: String,
+    resolution: svn::Resolution,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<(), String> {
+    operation(&window, &state, &root, move |client| {
+        svn::resolve(client.svn()?, &path, &stamp, resolution)
+    })
+    .await
+}
+
+/// Brings a Subversion working copy up to date with the server. Returns a warning when files
+/// were left conflicted.
+#[tauri::command]
+async fn update_working_copy(
+    root: String,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<Option<String>, String> {
+    operation(&window, &state, &root, |client| svn::update(client.svn()?)).await
 }
 
 #[tauri::command]
@@ -970,10 +1107,7 @@ async fn discard_changes(
     window: tauri::Window,
     state: State<'_, Session>,
 ) -> Result<(), String> {
-    operation(&window, &state, &root, move |repo| {
-        repository::discard(repo, &paths, &repository::move_to_trash)
-    })
-    .await
+    operation(&window, &state, &root, move |client| client.discard(&paths)).await
 }
 
 #[tauri::command]
@@ -1054,6 +1188,7 @@ fn main() {
             read_changes,
             list_files,
             read_document,
+            read_diff_page,
             read_images,
             reveal_file,
             search_files,
@@ -1076,6 +1211,11 @@ fn main() {
             commit_changes,
             push_branch,
             pull_branch,
+            update_working_copy,
+            read_properties,
+            set_property,
+            read_conflict,
+            resolve_conflict,
             fetch_remote,
             fetch_in_background,
             discard_changes,
@@ -1139,10 +1279,12 @@ mod tests {
     use super::*;
 
     fn open(session: &Session, label: &str, root: &Path) {
-        let watcher = watch::ProjectWatcher::start(root.to_path_buf(), true, false, || {}).unwrap();
+        let watcher = watch::ProjectWatcher::start(root.to_path_buf(), true, None, || {}).unwrap();
         *session.window(label).unwrap().project.lock().unwrap() = Some(OpenProject {
+            working_diff: Arc::default(),
+            history_diff: Arc::default(),
             root: root.to_path_buf(),
-            git: false,
+            repository: None,
             _watcher: watcher,
         });
     }

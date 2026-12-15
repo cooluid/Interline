@@ -1,13 +1,15 @@
 //! Searching the text of every file in a project (⇧⌘F). Git only lists the files: the tracked
-//! ones and the untracked ones that `.gitignore` leaves in, as the changes count them; a plain
-//! folder lists the files the "All Files" scope shows. The matching happens here, with the
+//! ones and the untracked ones that `.gitignore` leaves in, as the changes count them; svn
+//! lists the versioned ones and those its status shows as new; a plain folder lists the files
+//! the "All Files" scope shows. The matching happens here, with the
 //! `regex` crate, rather than in `git grep`: Git runs with `LC_ALL=C`, where `.` in a regular
 //! expression is one byte of a Chinese character and only ASCII letters fold case; `-P` isn't
 //! built into every Git; and the interface needs every match's place in the line to mark it.
 //! Files are decoded as the editor decodes them, so a GBK file is searched as text too.
 
 use crate::repository::run_cancellable;
-use crate::{text, workspace};
+use crate::vcs::Repository;
+use crate::{svn, text, workspace};
 use encoding_rs::Encoding;
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -96,14 +98,14 @@ pub struct Line {
 /// newer search took over, or the window closed.
 pub fn search(
     root: &Path,
-    is_git: bool,
+    repository: Option<&Repository>,
     query: &Query,
     cancel: &AtomicBool,
 ) -> Result<Option<Results>, String> {
     let Some(matcher) = matcher(query)? else {
         return Ok(Some(Results::default()));
     };
-    let listing = match files(root, is_git, cancel) {
+    let listing = match files(root, repository, cancel) {
         Ok(listing) => listing,
         Err(_) if cancel.load(Ordering::Relaxed) => return Ok(None),
         Err(error) => return Err(error),
@@ -166,9 +168,15 @@ fn invalid(error: regex::Error) -> String {
 }
 
 /// The files to search, sorted by path.
-fn files(root: &Path, is_git: bool, cancel: &AtomicBool) -> Result<workspace::FileListing, String> {
-    if !is_git {
-        return workspace::files(root, false);
+fn files(
+    root: &Path,
+    repository: Option<&Repository>,
+    cancel: &AtomicBool,
+) -> Result<workspace::FileListing, String> {
+    match repository {
+        None => return Ok(workspace::plain_files(root)),
+        Some(Repository::Svn(wc)) => return svn::search_paths(wc),
+        Some(Repository::Git) => {}
     }
     let mut command = workspace::command(root)?;
     // Tracked files, and the untracked ones that aren't ignored. Nested repositories show as
@@ -199,6 +207,7 @@ fn files(root: &Path, is_git: bool, cancel: &AtomicBool) -> Result<workspace::Fi
     paths.sort_unstable();
     paths.dedup();
     Ok(workspace::FileListing {
+        svn_roots: Vec::new(),
         paths,
         truncated: false,
     })
@@ -486,7 +495,8 @@ mod tests {
     }
 
     fn run(root: &Path, is_git: bool, query: &Query) -> Results {
-        search(root, is_git, query, &AtomicBool::new(false))
+        let repository = is_git.then_some(Repository::Git);
+        search(root, repository.as_ref(), query, &AtomicBool::new(false))
             .unwrap()
             .expect("not cancelled")
     }
@@ -788,7 +798,7 @@ mod tests {
         let results = run(&root, false, &query(""));
         assert!(results.files.is_empty());
         let cancelled = AtomicBool::new(true);
-        assert!(search(&root, false, &query("needle"), &cancelled)
+        assert!(search(&root, None, &query("needle"), &cancelled)
             .unwrap()
             .is_none());
     }

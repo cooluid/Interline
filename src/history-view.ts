@@ -1,6 +1,7 @@
+import { LargeDiffView } from "./large-diff";
 import { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import type { Commit, CommitDetails } from "./api";
+import type { Commit, CommitDetails, CommitFile } from "./api";
 import { el } from "./dom";
 import { comparisonState, fileExtensions } from "./editor";
 import { FileInfoView } from "./file-info";
@@ -12,6 +13,7 @@ import { absoluteTime } from "./time";
 import { FileTree } from "./tree";
 
 export interface HistoryViewActions {
+  root(): string | undefined;
   selectFile(path: string): void;
   toggle(path: string): void;
 }
@@ -21,11 +23,17 @@ export interface HistoryViewActions {
  * changed, and the chosen file compared with the parent, read-only.
  */
 export class HistoryView {
+  readonly large = new LargeDiffView(el("commit-large"), true);
   readonly files = new FileTree(el("commit-files"), el("commit-files-area"));
   private readonly images = new ImageView(el("commit-images"));
   private readonly info = new FileInfoView(el("commit-info"), () => {});
   private editor?: EditorView;
   private shownHeader?: string;
+  private listed?: {
+    files: CommitFile[];
+    paths: string[];
+    changes: Record<string, CommitFile>;
+  };
   private shownFile?: CommitFileData;
   private shownSettings = "";
   private mountId = 0;
@@ -52,14 +60,18 @@ export class HistoryView {
       count: files.length,
     });
     el("commit-no-files").hidden = files.length > 0;
+    // Selecting a file and receiving its contents both redraw the view. The
+    // revision's file list can contain thousands of paths and stays the same.
+    if (this.listed?.files !== files) {
+      this.listed = {
+        files,
+        paths: files.map((entry) => entry.path),
+        changes: Object.fromEntries(files.map((entry) => [entry.path, entry])),
+      };
+    }
     this.files.render({
-      paths: files.map((entry) => entry.path),
-      changes: Object.fromEntries(
-        files.map((entry) => [
-          entry.path,
-          { status: entry.status, oldPath: entry.oldPath },
-        ]),
-      ),
+      paths: this.listed.paths,
+      changes: this.listed.changes,
       current: file?.file.path ?? "",
       defaultOpen: true,
       toggled,
@@ -79,7 +91,13 @@ export class HistoryView {
   }
 
   private header(commit: Commit, details: CommitDetails) {
-    const key = commit.hash + details.parent;
+    const key = JSON.stringify([
+      commit.hash,
+      commit.author,
+      commit.time,
+      details.message,
+      details.parent,
+    ]);
     if (key === this.shownHeader) return;
     this.shownHeader = key;
     const [, ...rest] = details.message.split("\n");
@@ -104,7 +122,11 @@ export class HistoryView {
       const code = document.createElement("code");
       code.textContent = details.parent.slice(0, 12);
       code.title = details.parent;
-      parent.append(t("history.parent") + " ", code);
+      parent.append(
+        t(commit.hash.startsWith("r") ? "history.previous" : "history.parent") +
+          " ",
+        code,
+      );
       meta.append(parent);
     }
     if (commit.parents.length > 1) {
@@ -126,17 +148,21 @@ export class HistoryView {
         : file.path
       : "";
     const read = data?.document;
+    if (file && !read && !data?.images)
+      el("commit-file").append(" · " + t("status.loading"));
     // A version Git LFS does not have here cannot be compared: its info page says so.
-    const text = !!read && !read.binary && !read.tooLarge && !read.lfs;
+    this.large.show(this.actions.root(), read?.large);
+    const text =
+      !!read && !read.large && !read.binary && !read.tooLarge && !read.lfs;
     const pictures = data?.images
       ? rasterPictures(file!.path, data.images, file!.status)
       : undefined;
     el("commit-editor").hidden = !text;
     el("commit-images").hidden = !pictures;
-    el("commit-info").hidden = !read || text;
+    el("commit-info").hidden = !read || !!read.large || text;
     this.images.show(pictures);
     this.info.show(
-      read && !text
+      read && !read.large && !text
         ? {
             path: file!.path,
             status: file!.status,
@@ -144,6 +170,7 @@ export class HistoryView {
             size: read.size ?? null,
             baseSize: read.baseSize ?? null,
             tooLarge: read.tooLarge,
+            limitMb: read.limitMb,
             inCommit: true,
             lfs: read.lfs,
           }

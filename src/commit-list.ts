@@ -8,7 +8,7 @@ const ROW_HEIGHT = 50;
 const OVERSCAN = 12;
 const FALLBACK_ROWS = 30;
 /** Rows left below the view when the next page is read. */
-const READ_AHEAD = 40;
+const READ_AHEAD = 6;
 
 export interface CommitListActions {
   select(hash: string): void;
@@ -85,13 +85,14 @@ export class CommitList {
 
   render(commits: Commit[], selected: string | undefined, more: boolean) {
     const focused = this.focusedHash();
+    const grew = commits.length > this.commits.length;
     this.commits = commits;
     this.selected = selected;
     this.more = more;
     this.container.style.height = commits.length * ROW_HEIGHT + "px";
     this.rows.clear();
     this.container.replaceChildren();
-    this.paint(focused);
+    this.paint(focused, grew);
     if (focused) this.focus(focused, true);
   }
 
@@ -143,11 +144,11 @@ export class CommitList {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
-      this.paint(this.focusedHash());
+      this.paint(this.focusedHash(), true);
     });
   }
 
-  private paint(keep?: string) {
+  private paint(keep?: string, canLoad = false) {
     // The scroller is shared with the file tree, which shows in the other scopes.
     if (this.container.hidden) return;
     const { scrollTop, clientHeight } = this.scroller;
@@ -184,7 +185,13 @@ export class CommitList {
       if (element === cursor) cursor = cursor.nextElementSibling;
       else this.container.insertBefore(element, cursor);
     }
-    if (this.more && last >= this.commits.length - READ_AHEAD)
+    // Overscan is for drawing, not a request for another network page. A failed
+    // request also redraws the list and must not immediately start an endless retry.
+    if (
+      canLoad &&
+      this.more &&
+      firstShown + shown >= this.commits.length - READ_AHEAD
+    )
       this.actions.more();
   }
 }

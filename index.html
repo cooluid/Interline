@@ -300,6 +300,19 @@
               <i data-icon="pull"></i
               ><span id="behind" class="commit-count" aria-hidden="true"></span>
             </button>
+            <button
+              id="properties"
+              class="foot-button"
+              data-i18n-label="svn.properties"
+              data-i18n-title="svn.properties"
+              hidden
+            >
+              <i data-icon="config"></i>
+            </button>
+            <button id="update" class="foot-button" aria-label="更新" hidden>
+              <i data-icon="pull"></i
+              ><span class="foot-label" data-i18n="update">更新</span>
+            </button>
             <button id="push" class="foot-button" aria-label="推送" hidden>
               <i data-icon="push"></i
               ><span id="ahead" class="commit-count" aria-hidden="true"></span
@@ -413,6 +426,7 @@
                 </div>
                 <div class="commit-diff">
                   <div id="commit-file"></div>
+                  <div id="commit-large" class="large-diff" hidden></div>
                   <div id="commit-editor"></div>
                   <div id="commit-images" hidden></div>
                   <div id="commit-info" class="empty" hidden></div>
@@ -421,6 +435,10 @@
             </div>
           </section>
           <section id="document" hidden>
+            <div id="svn-conflict" hidden>
+              <span data-i18n="svn.conflict"></span
+              ><button id="resolve" data-i18n="svn.resolve"></button>
+            </div>
             <div id="conflict" hidden>
               <span data-i18n="conflict.text"
                 >磁盘文件已变化，当前编辑仍保留。</span
@@ -430,6 +448,7 @@
               这个文件由 Git LFS
               管理，本机没有它提交时的内容，所以只能看当前内容，不能对照改动。
             </div>
+            <div id="working-large" class="large-diff" hidden></div>
             <div id="editor"></div>
             <div id="image-view" hidden></div>
             <div id="markdown-view" hidden></div>
@@ -568,6 +587,130 @@
         aria-label="匹配的文件"
       ></div>
       <p id="quick-open-note" hidden></p>
+    </dialog>
+    <dialog
+      class="svn-dialog"
+      id="property-dialog"
+      aria-labelledby="property-title"
+    >
+      <div class="svn-heading">
+        <h2 id="property-title" data-i18n="svn.properties"></h2>
+        <button
+          id="property-close"
+          class="icon-button"
+          data-i18n-label="settings.close"
+        >
+          <i data-icon="close"></i>
+        </button>
+      </div>
+      <form id="property-location">
+        <label for="property-path" data-i18n="svn.folder"></label>
+        <input
+          id="property-path"
+          spellcheck="false"
+          autocomplete="off"
+          required
+        />
+        <button class="quiet" data-i18n="svn.load"></button>
+      </form>
+      <div class="property-grid">
+        <div class="property-names">
+          <button id="property-add" class="quiet" data-i18n="svn.add"></button>
+          <div id="property-list"></div>
+        </div>
+        <div id="property-fields">
+          <label for="property-name" data-i18n="svn.name"></label>
+          <input
+            id="property-name"
+            spellcheck="false"
+            list="property-suggestions"
+            placeholder="svn:ignore"
+          />
+          <datalist id="property-suggestions">
+            <option value="svn:ignore"></option>
+            <option value="svn:global-ignores"></option>
+            <option value="svn:externals"></option>
+            <option value="svn:auto-props"></option>
+          </datalist>
+          <label for="property-base" data-i18n="svn.base"></label>
+          <textarea id="property-base" readonly spellcheck="false"></textarea>
+          <label for="property-value" data-i18n="svn.localValue"></label>
+          <textarea id="property-value" spellcheck="false"></textarea>
+        </div>
+      </div>
+      <p id="property-note" role="status"></p>
+      <div class="dialog-actions">
+        <button
+          id="property-delete"
+          class="quiet"
+          data-i18n="svn.delete"
+        ></button>
+        <button
+          id="property-revert"
+          class="quiet"
+          data-i18n="svn.restore"
+        ></button>
+        <button
+          id="property-apply"
+          class="primary"
+          data-i18n="svn.apply"
+        ></button>
+      </div>
+    </dialog>
+    <dialog
+      class="svn-dialog"
+      id="resolve-dialog"
+      aria-labelledby="resolve-title"
+    >
+      <div class="svn-heading">
+        <h2 id="resolve-title" data-i18n="svn.resolve"></h2>
+        <code id="resolve-path"></code>
+        <button
+          id="resolve-cancel"
+          class="icon-button"
+          data-i18n-label="settings.close"
+        >
+          <i data-icon="close"></i>
+        </button>
+      </div>
+      <pre id="resolve-report" hidden></pre>
+      <div id="merge-panes">
+        <section>
+          <h3 data-i18n="svn.mine"></h3>
+          <div id="merge-mine" class="merge-editor"></div>
+        </section>
+        <section>
+          <h3 data-i18n="svn.theirs"></h3>
+          <div id="merge-theirs" class="merge-editor"></div>
+        </section>
+        <section id="merge-output">
+          <div class="merge-actions">
+            <h3 data-i18n="svn.result"></h3>
+            <button class="quiet" id="merge-next"></button>
+            <button
+              class="quiet"
+              id="merge-left"
+              data-i18n="svn.useMine"
+            ></button>
+            <button
+              class="quiet"
+              id="merge-right"
+              data-i18n="svn.useTheirs"
+            ></button>
+            <button class="quiet" id="merge-both" data-i18n="svn.both"></button>
+          </div>
+          <div id="merge-result" class="merge-editor"></div>
+        </section>
+      </div>
+      <div class="dialog-actions">
+        <p id="resolve-note" role="status"></p>
+        <select id="resolve-choice" data-i18n-label="svn.method"></select>
+        <button
+          id="resolve-apply"
+          class="primary"
+          data-i18n="svn.confirm"
+        ></button>
+      </div>
     </dialog>
     <dialog id="settings-dialog" aria-labelledby="settings-title">
       <div class="settings">
@@ -1027,6 +1170,56 @@
         </button>
       </div>
     </dialog>
+    <template id="large-template">
+      <div class="ld-summary">
+        <strong data-i18n="large.title"></strong><span class="ld-size"></span
+        ><span class="ld-count" aria-live="polite"></span>
+      </div>
+      <div class="ld-tools">
+        <input
+          type="search"
+          spellcheck="false"
+          data-i18n-label="large.find"
+          data-i18n-placeholder="large.find"
+        />
+        <label data-i18n-title="large.majorHint"
+          ><input type="checkbox" class="ld-major" /><span
+            data-i18n="large.major"
+          ></span
+        ></label>
+        <label
+          ><input type="checkbox" class="ld-expand" /><span
+            data-i18n="large.expand"
+          ></span
+        ></label>
+      </div>
+      <div
+        class="ld-body"
+        tabindex="0"
+        role="region"
+        data-i18n-label="large.title"
+      ></div>
+      <div class="ld-nav">
+        <button
+          class="ld-prev icon-button"
+          data-i18n-label="large.prev"
+          data-i18n-title="large.prev"
+        ></button>
+        <input
+          type="range"
+          min="1"
+          value="1"
+          data-i18n-label="large.position"
+        />
+        <input type="number" min="1" value="1" data-i18n-label="large.jump" />
+        <span class="ld-total"></span>
+        <button
+          class="ld-next icon-button"
+          data-i18n-label="large.next"
+          data-i18n-title="large.next"
+        ></button>
+      </div>
+    </template>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

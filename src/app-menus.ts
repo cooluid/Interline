@@ -26,6 +26,9 @@ export interface AppMenuHost {
   listsFiles(): boolean;
   /** Asks in the file tree for the name of a new file in `folder`; `from` is the row clicked. */
   newFile(folder: string, from: string): void;
+  properties(): boolean;
+  showProperties(path: string): void;
+  resolve(path: string): void;
   discard(path: string): Promise<unknown>;
   /** The changes in a folder that can be discarded. */
   changedIn(folder: string): string[];
@@ -91,7 +94,11 @@ export function setUpAppMenus(host: AppMenuHost) {
     const changedIn = folder ? host.changedIn(path) : [];
     const current = host.current()?.path === path;
     return [
-      !folder && onDisk && change?.status !== "N" && openIn(path, current),
+      !folder &&
+        !path.endsWith("/") &&
+        onDisk &&
+        change?.status !== "N" &&
+        openIn(path, current),
       (folder || onDisk) && {
         label: t(revealKey),
         run: () => host.run(() => host.reveal(path)),
@@ -122,8 +129,26 @@ export function setUpAppMenus(host: AppMenuHost) {
     (row) => {
       const path = row.dataset.path!;
       const folder = row.classList.contains("directory");
+      const root = host.root();
       return [
-        newFile(folder ? path : folderOf(path), path),
+        !!root &&
+          row.dataset.workingCopy === "true" && {
+            label: t("svn.openChild"),
+            run: () => host.openInNewWindow(fullPath(root, path)),
+          },
+        host.properties() &&
+          (folder || path.endsWith("/")) && {
+            label: t("svn.properties") + "…",
+            enabled: !host.busy(),
+            run: () => host.showProperties(path),
+          },
+        host.properties() &&
+          host.change(path)?.status === "U" && {
+            label: t("svn.resolve") + "…",
+            enabled: !host.busy(),
+            run: () => host.resolve(path),
+          },
+        !path.endsWith("/") && newFile(folder ? path : folderOf(path), path),
         "separator",
         ...fileEntries(path, folder),
       ];

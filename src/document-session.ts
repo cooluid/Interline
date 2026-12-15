@@ -54,7 +54,10 @@ export class DocumentSession {
   get unreadable() {
     return (
       !!this.file &&
-      (this.file.binary || this.file.tooLarge || this.file.directory)
+      (!!this.file.large ||
+        this.file.binary ||
+        this.file.tooLarge ||
+        this.file.directory)
     );
   }
   get dirty() {
@@ -110,10 +113,10 @@ export class DocumentSession {
     this.pictureCache = undefined;
   }
 
-  /** Where the committed copy is, for a changed file in a Git project. */
+  /** Where the committed copy is, for a file in a project under version control. */
   private basePath(path: string) {
     const change = this.workspace.change(path);
-    return this.workspace.project?.git &&
+    return this.workspace.abilities.changes &&
       change?.status !== "A" &&
       change?.status !== "N"
       ? change?.oldPath || path

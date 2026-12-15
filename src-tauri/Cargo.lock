@@ -2075,7 +2075,9 @@ dependencies = [
  "base64 0.23.1",
  "block2",
  "chardetng",
+ "chrono",
  "encoding_rs",
+ "globset",
  "ignore",
  "keyring",
  "libc",
@@ -2084,6 +2086,8 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-uniform-type-identifiers",
+ "percent-encoding",
+ "quick-xml 0.42.0",
  "regex",
  "reqwest",
  "serde",
@@ -3366,6 +3370,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
+ "serde",
 ]
 
 [[package]]

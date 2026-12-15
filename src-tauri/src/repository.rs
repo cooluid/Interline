@@ -140,10 +140,21 @@ impl<'a> Repo<'a> {
 
 /// Runs `command` to completion unless `cancel` is set or `limit` passes first.
 pub fn run_cancellable(
+    command: Command,
+    input: Option<Vec<u8>>,
+    cancel: &AtomicBool,
+    limit: Duration,
+) -> Result<Output, String> {
+    run_cancellable_as(command, input, cancel, limit, "Git")
+}
+
+/// `run_cancellable` for a command of `program`, which its messages name.
+pub(crate) fn run_cancellable_as(
     mut command: Command,
     input: Option<Vec<u8>>,
     cancel: &AtomicBool,
     limit: Duration,
+    program: &str,
 ) -> Result<Output, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err(cancelled().into());
@@ -162,7 +173,11 @@ pub fn run_cancellable(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let cannot_run = io_error(tr!("无法运行 Git", "Couldn't run Git"));
+    let action = tr!(
+        format!("无法运行 {program}"),
+        format!("Couldn't run {program}")
+    );
+    let cannot_run = io_error(&action);
     let mut child = command.spawn().map_err(&cannot_run)?;
     if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
         thread::spawn(move || {
@@ -183,10 +198,9 @@ pub fn run_cancellable(
         if started.elapsed() > limit {
             terminate(&mut child);
             return Err(tr!(
-                "Git 操作超时，已停止",
-                "The Git operation took too long and was stopped"
-            )
-            .into());
+                format!("{program} 操作超时，已停止"),
+                format!("The {program} operation took too long and was stopped")
+            ));
         }
         thread::sleep(Duration::from_millis(40));
     };
@@ -513,7 +527,7 @@ impl SelectedIndex {
             )
             .into());
         }
-        let snapshot = workspace::snapshot(repo.root, true)?;
+        let snapshot = workspace::git_snapshot(repo.root)?;
         let paths = expand(&snapshot, selected)?;
         let base = match repo.value(&["rev-parse", "--verify", "-q", "HEAD^{tree}"])? {
             Some(tree) => tree,
@@ -680,9 +694,9 @@ fn sync_index(repo: &Repo, paths: &[String]) -> Result<(), String> {
 }
 
 /// The most diff text sent to the model. A longer diff is shortened to fit, by `condense`.
-const PATCH_LIMIT: usize = 96 * 1024;
+pub(crate) const PATCH_LIMIT: usize = 96 * 1024;
 /// The most diff text read from Git; past it the rest is left out.
-const PATCH_READ_LIMIT: usize = 8 * 1024 * 1024;
+pub(crate) const PATCH_READ_LIMIT: usize = 8 * 1024 * 1024;
 /// Options shared by the diff and the line counts sent to the model. Paths stay readable
 /// rather than escaped, whatever the user's own `core.quotePath`.
 const MODEL_DIFF: [&str; 10] = [
@@ -792,7 +806,7 @@ pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String
 /// so one large file (a lock file, say) cannot crowd out the rest. When there are too many
 /// files for each to get a useful share, the diffs of the largest are left out; the list
 /// still has them.
-fn condense(numstat: &[u8], patch: &[u8], limit: usize) -> Vec<u8> {
+pub(crate) fn condense(numstat: &[u8], patch: &[u8], limit: usize) -> Vec<u8> {
     /// Room for the note that ends a shortened file, or the whole diff.
     const NOTE: usize = 160;
     /// The least a shortened file is given: its header and a few lines.
@@ -1318,7 +1332,7 @@ pub fn discard(
     trash: &dyn Fn(&Path) -> io::Result<()>,
 ) -> Result<(), String> {
     let action = tr!("放弃", "Discard");
-    let snapshot = workspace::snapshot(repo.root, true)?;
+    let snapshot = workspace::git_snapshot(repo.root)?;
     if let [path] = selected {
         if !snapshot.changes.contains_key(path) {
             return Err(tr!(
@@ -1391,7 +1405,7 @@ pub fn discard(
     Ok(())
 }
 
-fn trash_failed(error: io::Error) -> String {
+pub(crate) fn trash_failed(error: io::Error) -> String {
     tr!(
         format!("无法移到废纸篓：{error}"),
         format!("Couldn't move to the Trash: {error}")
@@ -1401,7 +1415,7 @@ fn trash_failed(error: io::Error) -> String {
 /// Trashes several files as one folder named after the project, each at its place in the
 /// project. Loose in the Trash, files of the same name would be told apart only by a
 /// number, and where each came from would be lost. When it fails, every file goes back.
-fn trash_together(
+pub(crate) fn trash_together(
     root: &Path,
     files: &[(&str, PathBuf)],
     trash: &dyn Fn(&Path) -> io::Result<()>,
@@ -1801,7 +1815,7 @@ mod tests {
         let f = repository(&[("a.txt", "a\n")]);
         nest_repository(&f.root);
         write(&f.root, "a.txt", "a2\n");
-        let snapshot = workspace::snapshot(&f.root, true).unwrap();
+        let snapshot = workspace::git_snapshot(&f.root).unwrap();
         assert_eq!(snapshot.changes["inner"].status, Status::Nested);
         let error = with_repo(&f.root, |r| commit(r, &paths(&["a.txt", "inner"]), "x"));
         assert!(error.unwrap_err().contains("另一个 Git 仓库"));
@@ -1938,7 +1952,7 @@ mod tests {
         git(&mine, &["switch", "-q", "-c", "topic"]);
         change_and_commit(&mine, "t.txt", "t\n");
         assert_eq!(
-            workspace::snapshot(&mine, true).unwrap().publication,
+            workspace::git_snapshot(&mine).unwrap().publication,
             Some(workspace::Publication::Remote("origin".into()))
         );
         with_repo(&mine, push).unwrap();
@@ -1946,7 +1960,7 @@ mod tests {
             git(&mine, &["rev-parse", "--abbrev-ref", "@{u}"]),
             "origin/topic"
         );
-        let snapshot = workspace::snapshot(&mine, true).unwrap();
+        let snapshot = workspace::git_snapshot(&mine).unwrap();
         assert_eq!(snapshot.upstream.as_deref(), Some("origin/topic"));
         assert_eq!(snapshot.publication, None);
         assert_eq!(snapshot.ahead, 0);
@@ -1957,10 +1971,10 @@ mod tests {
         let (_f, mine, other) = remote_pair();
         change_and_commit(&other, "b.txt", "theirs\n");
         git(&other, &["push", "-q"]);
-        let before = workspace::snapshot(&mine, true).unwrap();
+        let before = workspace::git_snapshot(&mine).unwrap();
         assert_eq!(before.behind, 0);
         with_repo(&mine, fetch).unwrap();
-        let after = workspace::snapshot(&mine, true).unwrap();
+        let after = workspace::git_snapshot(&mine).unwrap();
         assert_eq!(after.behind, 1);
         assert!(after.fetched_at.is_some());
         assert!(after.fetched_at >= before.fetched_at);
@@ -2332,7 +2346,7 @@ mod tests {
     fn pushes_and_pulls_with_fast_forwards() {
         let (_f, mine, other) = remote_pair();
         change_and_commit(&mine, "a.txt", "mine\n");
-        assert_eq!(workspace::snapshot(&mine, true).unwrap().ahead, 1);
+        assert_eq!(workspace::git_snapshot(&mine).unwrap().ahead, 1);
         with_repo(&mine, push).unwrap();
         with_repo(&other, pull).unwrap();
         assert_eq!(fs::read_to_string(other.join("a.txt")).unwrap(), "mine\n");

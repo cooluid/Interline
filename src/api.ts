@@ -1,18 +1,39 @@
 import { invoke } from "@tauri-apps/api/core";
 import { t } from "./i18n";
 
-/** `N` is an untracked folder that is a Git repository of its own. */
+/**
+ * `N` is a repository of its own inside the project: an untracked Git repository, or an
+ * external or nested working copy in Subversion.
+ */
 export type ChangeStatus = "A" | "M" | "D" | "R" | "U" | "N";
 export interface Change {
   status: ChangeStatus;
   oldPath: string | null;
+  /** Not under Subversion's version control yet: it starts out of the next commit. */
+  unversioned?: boolean;
+  /**
+   * In a Subversion working copy, the folder deleted, moved or copied as a whole that this
+   * file goes with: its files are committed and discarded together.
+   */
+  group?: string;
 }
+/** The version control a project uses. */
+export type Vcs = "git" | "svn";
 export interface Project {
   root: string;
   name: string;
-  git: boolean;
+  /** Null for a plain folder. */
+  vcs: Vcs | null;
   /** Set when the folder looks like a repository but opened as a plain folder. */
   warning: string | null;
+}
+/** Where a Subversion working copy points, shown in place of a branch. */
+export interface WorkingCopy {
+  url: string;
+  /** Such as `^/trunk`. */
+  relativeUrl: string;
+  /** The root's revision. */
+  revision: number | null;
 }
 /** Where the app's own update stands; the same in every window. */
 export type UpdateStatus =
@@ -41,8 +62,34 @@ export interface Snapshot {
   changes: Record<string, Change>;
   /** When the repository last fetched (by the app or not), in ms since 1970. */
   fetchedAt: number | null;
+  /** Set for a Subversion working copy. */
+  workingCopy?: WorkingCopy;
+  changesTruncated?: boolean;
+}
+export interface DiffRow {
+  index: number;
+  oldAt: number;
+  newAt: number;
+  prefix: string;
+  old: string;
+  new: string;
+  suffix: string;
+}
+export interface DiffPage {
+  start: number;
+  total: number;
+  rows: DiffRow[];
+}
+export interface LargeDiff {
+  id: number;
+  before: number;
+  after: number;
+  page: DiffPage;
 }
 export interface FileData {
+  /** Read-only comparison, kept in the current project's backend. */
+  large?: LargeDiff;
+  limitMb?: number;
   text: string | null;
   base: string | null;
   exists: boolean;
@@ -94,6 +141,7 @@ export interface Images {
 
 /** The backend's file list: a repository's tracked files, or every file of a plain folder. */
 export interface FileListing {
+  svnRoots?: string[];
   paths: string[];
   /** Set when a plain folder holds more files than were listed. */
   truncated: boolean;
@@ -148,6 +196,10 @@ export const SEARCH_LIMIT = 2000;
 /** What a change status means, in the interface language. */
 export const changeLabel = (status: ChangeStatus) => t(`change.${status}`);
 
+/** What a change means, as its badge says it: a file not versioned yet says so. */
+export const changeTitle = (change: Change) =>
+  change.unversioned ? t("change.unversioned") : changeLabel(change.status);
+
 export const emptySnapshot = (): Snapshot => ({
   branch: null,
   upstream: null,
@@ -189,7 +241,35 @@ export interface CommitDetails {
   files: CommitFile[];
 }
 /** One file of a commit: its path then, its path in the parent, and that parent. */
+export interface PropertyValue {
+  value: string;
+  binary: boolean;
+}
+export interface Properties {
+  base: Record<string, PropertyValue>;
+  current: Record<string, PropertyValue>;
+}
+export interface PropertyEdit {
+  name: string;
+  before: string | null;
+  value: string | null;
+}
+export interface Conflict {
+  stamp: string;
+  tree: { reason: string; action: string; operation: string } | null;
+  property: boolean;
+  text: boolean;
+  report: string | null;
+  base: string | null;
+  mine: string | null;
+  theirs: string | null;
+  working: string | null;
+}
+export type Resolution =
+  | { choice: "mine" | "theirs" | "working" }
+  | { choice: "merge"; result: string };
 export interface CommitPath {
+  deleted?: boolean;
   hash: string;
   path: string;
   oldPath: string | null;
@@ -291,6 +371,17 @@ export const api = {
   searchFiles: (root: string, query: SearchQuery) =>
     invoke<SearchResults | null>("search_files", { root, query }),
   cancelSearch: () => invoke<void>("cancel_search"),
+  readDiffPage: (
+    root: string,
+    request: {
+      history: boolean;
+      id: number;
+      start: number;
+      query: string;
+      major: boolean;
+      expanded: boolean;
+    },
+  ) => invoke<DiffPage>("read_diff_page", { root, request }),
   /** `encoding` reads the file in that encoding instead of recognising it. */
   readDocument: (
     root: string,
@@ -319,8 +410,20 @@ export const api = {
     invoke<Switched>("switch_branch", { root, target, leave }),
   /** Forgets worktrees whose folders are gone, as `git worktree prune` does. */
   pruneWorktrees: (root: string) => invoke<void>("prune_worktrees", { root }),
-  readLog: (root: string, skip: number, limit: number) =>
-    invoke<LogPage>("read_log", { root, skip, limit }),
+  readLog: (root: string, skip: number, limit: number, before?: string) =>
+    invoke<LogPage>("read_log", { root, skip, limit, before }),
+  readProperties: (root: string, path: string) =>
+    invoke<Properties>("read_properties", { root, path }),
+  setProperty: (root: string, path: string, edit: PropertyEdit) =>
+    invoke<void>("set_property", { root, path, edit }),
+  readConflict: (root: string, path: string) =>
+    invoke<Conflict>("read_conflict", { root, path }),
+  resolveConflict: (
+    root: string,
+    path: string,
+    stamp: string,
+    resolution: Resolution,
+  ) => invoke<void>("resolve_conflict", { root, path, stamp, resolution }),
   readCommit: (root: string, hash: string) =>
     invoke<CommitDetails>("read_commit", { root, hash }),
   readCommitDocument: (root: string, file: CommitPath) =>
@@ -372,6 +475,9 @@ export const api = {
     invoke<string | null>("commit_changes", { root, paths, message }),
   pushBranch: (root: string) => invoke<void>("push_branch", { root }),
   pullBranch: (root: string) => invoke<void>("pull_branch", { root }),
+  /** `svn update`; resolves to a warning when files were left conflicted. */
+  updateWorkingCopy: (root: string) =>
+    invoke<string | null>("update_working_copy", { root }),
   fetchRemote: (root: string) => invoke<void>("fetch_remote", { root }),
   /** Resolves to false when it gave way to another Git operation. */
   fetchInBackground: (root: string) =>
