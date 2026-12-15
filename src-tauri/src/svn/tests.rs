@@ -90,6 +90,17 @@ fn reads_kinds_with_any_name() {
 }
 
 #[test]
+fn reads_svn_properties_with_the_line_ends_they_are_stored_with() {
+    // What svn prints on Windows: CRLF after each line, and in the values of its own
+    // properties an escaped CR as well. In any other property the CR is part of the value.
+    let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<properties>\r\n<target path=\"dir\">\r\n<property name=\"custom\">a&#13;\r\nb\r\nc</property>\r\n<property name=\"svn:ignore\">foo&#13;\r\nbar&#13;\r\n</property>\r\n</target>\r\n</properties>\r\n";
+    assert_eq!(
+        super::properties::render(xml.as_bytes()).unwrap(),
+        "custom\na\r\nb\nc\nsvn:ignore\nfoo\nbar\n\n"
+    );
+}
+
+#[test]
 fn names_paths_so_svn_reads_them_literally() {
     assert_eq!(target("icon@2x.png"), "icon@2x.png@");
     assert_eq!(target("-x.txt"), "./-x.txt@");
@@ -568,8 +579,9 @@ fn commits_only_the_selected_files() {
 
     let message = "说明第一行\r\n第二行";
     commit(&f.client(&cancel), &strings(&["b.txt"]), message).unwrap();
-    let log = f.svn(&["log", "-l", "1", &f.url]);
-    assert!(log.contains("说明第一行\n第二行"), "{log}");
+    // Not from plain `svn log`, which on Windows prints in the system's character set.
+    f.svn(&["update", "-q"]);
+    assert_eq!(f.wc.details("r3").unwrap().message, "说明第一行\n第二行");
     assert!(commit(&f.client(&cancel), &strings(&["b.txt"]), "again").is_err());
     assert!(commit(&f.client(&cancel), &strings(&["new/other.txt"]), "  ").is_err());
 }
@@ -897,12 +909,15 @@ fn history_pages_and_reads_previous_paths_in_a_subproject() {
     f.write("项目/remove", "gone\n");
     f.write("other", "outside\n");
     f.commit_all();
-    f.svn(&["move", "项目/old@file.txt@", "项目/new & 名.txt"]);
-    f.svn(&["delete", "项目/remove"]);
-    f.write("项目/new & 名.txt", "second\n");
+    // On Windows svn takes arguments in the system's character set. These commands run in the
+    // folder so as not to name it, and `§` is in the Western and the Chinese one.
+    let project = f.root.join("项目");
+    f.svn_in(&project, &["move", "old@file.txt@", "new & §.txt"]);
+    f.svn_in(&project, &["delete", "remove"]);
+    f.write("项目/new & §.txt", "second\n");
     f.write("other", "also changed\n");
     f.svn(&["commit", "-m", "move & edit\n\nbody"]);
-    let wc = WorkingCopy::new(&f.root.join("项目"));
+    let wc = WorkingCopy::new(&project);
     let page = wc.log(None, 1).unwrap();
     assert!(page.more);
     assert_eq!(page.commits[0].subject, "move & edit");

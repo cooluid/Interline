@@ -38,10 +38,17 @@ fn values(data: &[u8]) -> Result<Values, String> {
         .into_iter()
         .flat_map(|t| t.items)
         .map(|p| {
+            // svn stores the values of its own properties with LF, but prints them with the
+            // system's line ends: CRLF on Windows. Other values are printed as they are.
+            let value = if p.name.starts_with("svn:") {
+                p.text.replace("\r\n", "\n")
+            } else {
+                p.text
+            };
             (
                 p.name,
                 Property {
-                    value: p.text,
+                    value,
                     binary: p.encoding.is_some(),
                 },
             )
