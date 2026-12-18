@@ -124,6 +124,9 @@ function sameShown(a?: Pictures, b?: Pictures) {
   );
 }
 
+// Working files and history share the zoom choice for the lifetime of this window.
+let manualScale: number | undefined;
+
 /**
  * The picture view: the committed copy and the current one side by side (stacked when the
  * window is narrow), each with its size in pixels and bytes.
@@ -184,7 +187,6 @@ export class ImageView {
       0.0625, 0.125, 0.25, 0.5, 0.75, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32,
     ];
     const max = steps[steps.length - 1];
-    let manual: number | undefined;
     let scale = 1;
     const update = () => {
       const images = [...grid.querySelectorAll("img")].filter(
@@ -205,7 +207,7 @@ export class ImageView {
       if (available <= 0) return;
       const fitted =
         raster && available >= 2 ? Math.floor(available) : available;
-      scale = manual ?? Math.min(fitted, max);
+      scale = manualScale ?? Math.min(fitted, max);
       for (const image of images) {
         const frame = image.parentElement!;
         const x =
@@ -222,13 +224,13 @@ export class ImageView {
         scale < 0.1
           ? (scale * 100).toFixed(1) + "%"
           : Math.round(scale * 100) + "%";
-      fit.setAttribute("aria-pressed", String(manual === undefined));
-      actual.setAttribute("aria-pressed", String(manual === 1));
+      fit.setAttribute("aria-pressed", String(manualScale === undefined));
+      actual.setAttribute("aria-pressed", String(manualScale === 1));
       minus.disabled = scale <= steps[0];
       plus.disabled = scale >= max;
     };
     const zoom = (value?: number) => {
-      manual = value;
+      manualScale = value;
       update();
     };
     fit.onclick = () => zoom();
