@@ -257,6 +257,8 @@ export class View {
     const change = workspace.change(doc.path);
 
     el("filename").textContent = doc.name;
+    el("filename").draggable =
+      !!file?.exists && !file.directory && change?.status !== "N";
     el("crumb").textContent = doc.path.split("/").slice(0, -1).join(" / ");
     el("file-location").title = doc.path;
     const pictures = doc.pictures;
@@ -542,6 +544,7 @@ export class View {
     el("tree-message").textContent = treeMessage(workspace, this.commits);
     this.fileTree.render({
       paths,
+      draggable: true,
       changes: snapshot.changes,
       current: doc.path,
       defaultOpen: scope === "changes",

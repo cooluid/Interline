@@ -2144,6 +2144,11 @@ main {
 #file-location > * {
   pointer-events: none;
 }
+#filename[draggable="true"],
+#image-view img[draggable="true"] {
+  pointer-events: auto;
+  cursor: grab;
+}
 #crumb,
 #filename {
   min-width: 0;

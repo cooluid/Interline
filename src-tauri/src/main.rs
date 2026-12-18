@@ -726,6 +726,48 @@ async fn reveal_file(
     blocking(move || workspace::reveal(&dir, &path)).await
 }
 
+fn start_file_drag(window: &tauri::Window, file: PathBuf) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let window = &window.gtk_window().map_err(|e| e.to_string())?;
+    drag::start_drag(
+        window,
+        drag::DragItem::Files(vec![file]),
+        drag::Image::Raw(include_bytes!("../icons/32x32.png").to_vec()),
+        |_, _| {},
+        drag::Options::default(),
+    )
+    .map_err(|e| {
+        tr!(
+            format!("无法拖出文件：{e}"),
+            format!("Couldn't drag the file: {e}")
+        )
+    })
+}
+
+#[tauri::command]
+async fn drag_file(
+    root: String,
+    path: String,
+    window: tauri::Window,
+    state: State<'_, Session>,
+) -> Result<(), String> {
+    let (dir, _) = state.current(window.label(), &root)?;
+    let file = workspace::local_path(&dir, &path)?;
+    if !file.is_file() {
+        return Err(tr!("只能拖出本地文件", "Only local files can be dragged out").into());
+    }
+
+    // Native drag sessions must start on the window's UI thread.
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    let source = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.try_send(start_file_drag(&source, file));
+        })
+        .map_err(|e| e.to_string())?;
+    rx.recv().await.ok_or_else(broken_state)?
+}
+
 /// Sets the flag that stops the window's search in progress, if any.
 fn stop_search(window: &WindowState) {
     if let Some(cancel) = window
@@ -1197,6 +1239,7 @@ fn main() {
             read_diff_page,
             read_images,
             reveal_file,
+            drag_file,
             search_files,
             cancel_search,
             open_link,

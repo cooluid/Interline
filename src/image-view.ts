@@ -290,7 +290,8 @@ export class ImageView {
       const image = document.createElement("img");
       image.alt = label ? `${this.shown!.name} · ${label}` : this.shown!.name;
       image.decoding = "async";
-      image.draggable = false;
+      image.draggable =
+        this.container.id === "image-view" && picture === this.shown!.after;
       image.onload = () => {
         if (!image.naturalWidth) return;
         // A width × height in pixels, before the byte size.

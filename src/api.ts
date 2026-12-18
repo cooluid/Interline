@@ -464,6 +464,8 @@ export const api = {
   /** Shows a project file in the Finder (Explorer, or its folder elsewhere). */
   revealFile: (root: string, path: string) =>
     invoke<void>("reveal_file", { root, path }),
+  dragFile: (root: string, path: string) =>
+    invoke<void>("drag_file", { root, path }),
   /** Writes `after` over a file that still holds `before`; `saveAs` changes its encoding. */
   saveDocument: (
     root: string,

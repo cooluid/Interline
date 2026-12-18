@@ -675,6 +675,18 @@ window.addEventListener(
   true,
 );
 
+// The receiving app needs a native file, not the web view's text or image data URL.
+document.addEventListener("dragstart", (event) => {
+  const source = (event.target as Element).closest<HTMLElement>(
+    "#tree .tree-row, .search-file, #filename, #image-view img",
+  );
+  if (!source) return;
+  event.preventDefault();
+  const root = workspace.root!;
+  const path = source.dataset.path ?? doc.path;
+  run(() => api.dragFile(root, path));
+});
+
 el("tree").onkeydown = (event) =>
   view.fileTree.navigate(event, (path) => {
     if (!doc.dirty && !path.endsWith("/")) run(() => doc.select(path));

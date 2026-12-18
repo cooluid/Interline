@@ -55,6 +55,7 @@ export interface TreeOptions {
   svnRoots?: string[];
   /** One row per file, with its folder beside the name, instead of a tree. */
   flat?: boolean;
+  draggable?: boolean;
   select(path: string): void;
   toggle(path: string): void;
 }
@@ -252,6 +253,14 @@ function row(entry: Entry, options: TreeOptions) {
     item.append(badge);
   }
   const change = options.changes[node.path];
+  if (
+    options.draggable &&
+    !node.children &&
+    !node.path.endsWith("/") &&
+    change?.status !== "D" &&
+    change?.status !== "N"
+  )
+    item.draggable = true;
   if (!node.children && change) {
     const badge = document.createElement("span");
     badge.className = "tree-badge b-" + change.status;

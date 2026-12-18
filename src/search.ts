@@ -401,6 +401,7 @@ function span(className: string, text: string) {
 /** A file's name, its folder and how many matches it has. */
 function fileRow(file: SearchFile, open: boolean, index: number) {
   const row = item("search-file", index, file.path);
+  row.draggable = true;
   row.setAttribute("aria-level", "1");
   row.setAttribute("aria-expanded", String(open));
   row.title = file.path;
