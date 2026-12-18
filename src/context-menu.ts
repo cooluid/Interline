@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { accelerator } from "./shortcuts";
 import { Menu } from "@tauri-apps/api/menu";
 import type {
   MenuItemOptions,
@@ -169,7 +170,7 @@ export function editorEntries(view: EditorView): Entries {
     },
     {
       label: t("edit.find"),
-      shortcut: "CmdOrCtrl+F",
+      shortcut: accelerator("find"),
       run: () => openSearchPanel(view),
     },
   ];

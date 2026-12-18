@@ -199,7 +199,7 @@ test("推送进行中锁定其他操作，并可以取消", async ({ page }) => 
   await page.locator("#commit-message").fill("Pending");
   await page.locator("#push").click();
   await expect(page.locator("#status")).toHaveText("正在推送…");
-  for (const id of ["#pull", "#push", "#commit", "#open"])
+  for (const id of ["#pull", "#push", "#commit", "#welcome-open"])
     await expect(page.locator(id)).toBeDisabled();
   await expect(
     page.getByRole("checkbox", { name: "提交时包含 short.txt" }),

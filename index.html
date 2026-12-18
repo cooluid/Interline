@@ -14,20 +14,9 @@
           <div class="brand" data-tauri-drag-region>
             <span class="brand-lines"><i></i><i></i><i></i></span>Interline
           </div>
-          <div class="titlebar-actions">
-            <button
-              id="open"
-              class="icon-button"
-              data-i18n-label="open.label"
-              aria-label="打开项目"
-              title="打开项目"
-            >
-              <i data-icon="folder-open"></i>
-            </button>
-            <button id="toggle-sidebar" class="icon-button">
-              <i data-icon="panel"></i>
-            </button>
-          </div>
+          <button id="toggle-sidebar" class="icon-button">
+            <i data-icon="panel"></i>
+          </button>
         </div>
         <div class="document-bar" data-tauri-drag-region>
           <div id="file-location" data-tauri-drag-region hidden>
@@ -66,6 +55,9 @@
               </button>
               <button id="preview-mode" hidden></button>
             </div>
+            <button id="format" class="icon-button" hidden>
+              <i data-icon="format"></i>
+            </button>
             <button id="open-external" class="icon-button" hidden>
               <i data-icon="external"></i>
             </button>
@@ -455,7 +447,72 @@
             <div id="file-info" class="empty" hidden></div>
             <div id="file-note" hidden></div>
           </section>
+          <section
+            id="terminal-panel"
+            tabindex="-1"
+            data-i18n-label="terminal.label"
+            hidden
+          >
+            <div
+              id="terminal-resize"
+              role="separator"
+              tabindex="0"
+              aria-orientation="horizontal"
+              data-i18n-label="terminal.resize"
+              data-i18n-title="terminal.resize"
+            ></div>
+            <div class="terminal-head">
+              <strong data-i18n="terminal.label"></strong>
+              <span id="terminal-shell"></span>
+              <span id="terminal-project"></span>
+              <button
+                id="terminal-clear"
+                class="icon-button"
+                data-i18n-label="terminal.clear"
+                data-i18n-title="terminal.clear"
+              >
+                <i data-icon="clear"></i>
+              </button>
+              <button
+                id="terminal-restart"
+                class="icon-button"
+                data-i18n-label="terminal.restart"
+                data-i18n-title="terminal.restart"
+                hidden
+              >
+                <i data-icon="fetch"></i>
+              </button>
+              <button
+                id="terminal-stop"
+                class="icon-button"
+                data-i18n-label="terminal.stop"
+                data-i18n-title="terminal.stop"
+                hidden
+              >
+                <i data-icon="close"></i>
+              </button>
+              <button
+                id="terminal-hide"
+                class="icon-button"
+                data-i18n-label="terminal.hide"
+                data-i18n-title="terminal.hide"
+              >
+                <i data-icon="down"></i>
+              </button>
+            </div>
+            <div id="terminal-screen"></div>
+          </section>
           <footer>
+            <button
+              id="terminal-toggle"
+              aria-expanded="false"
+              aria-controls="terminal-panel"
+              data-i18n-label="terminal.label"
+              hidden
+            >
+              <i data-icon="terminal"></i
+              ><span data-i18n="terminal.label"></span>
+            </button>
             <span class="status-dot"></span><span id="status">就绪</span
             ><span id="cursor"></span>
             <span id="encoding-picker" hidden>
@@ -751,6 +808,15 @@
             <button
               type="button"
               role="tab"
+              id="tab-shortcuts"
+              aria-controls="panel-shortcuts"
+            >
+              <i data-icon="keyboard"></i
+              ><span data-i18n="settings.shortcuts"></span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               id="tab-model"
               aria-controls="panel-model"
             >
@@ -803,14 +869,13 @@
               <div class="setting-row">
                 <div class="setting-text">
                   <label for="pref-auto-fetch" data-i18n="settings.autoFetch"
-                    >自动获取远程更新</label
+                    >自动检查远程更新</label
                   >
                   <p
                     id="pref-auto-fetch-hint"
                     data-i18n="settings.autoFetch.hint"
                   >
-                    打开项目、切回窗口时，以及每隔 5
-                    分钟，在后台获取当前分支的远程更新。
+                    每 5 分钟检查上游分支的提交号。后台不下载文件包。
                   </p>
                 </div>
                 <input
@@ -1051,6 +1116,32 @@
             </div>
           </section>
           <section
+            id="panel-shortcuts"
+            role="tabpanel"
+            aria-labelledby="tab-shortcuts"
+            hidden
+          >
+            <header class="settings-header">
+              <h3 data-i18n="settings.shortcuts"></h3>
+              <div class="shortcut-tools">
+                <input
+                  id="shortcut-filter"
+                  type="search"
+                  data-i18n-label="keys.filter"
+                  data-i18n-placeholder="keys.filter"
+                  spellcheck="false"
+                />
+                <button
+                  id="shortcut-reset-all"
+                  class="quiet"
+                  data-i18n="keys.reset"
+                ></button>
+              </div>
+              <p id="shortcut-notice" aria-live="polite"></p>
+            </header>
+            <div id="shortcut-list" class="setting-group"></div>
+          </section>
+          <section
             id="panel-model"
             role="tabpanel"
             aria-labelledby="tab-model"
@@ -1153,6 +1244,15 @@
               <p data-i18n="settings.about.summary">
                 浏览本地改动、编辑文本并提交推送的桌面应用。
               </p>
+              <button
+                id="about-github"
+                class="quiet"
+                title="https://github.com/cooluid/Interline"
+              >
+                <span data-i18n="settings.github"></span
+                ><i data-icon="external"></i>
+              </button>
+              <p id="about-error" role="alert" hidden></p>
               <p class="about-credits" data-i18n="settings.about.credits">
                 基于 Tauri 与 CodeMirror 构建 · MIT 许可证
               </p>

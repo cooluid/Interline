@@ -1,3 +1,4 @@
+import { editorKey, type Action } from "./shortcuts";
 import {
   Compartment,
   EditorState,
@@ -22,6 +23,12 @@ import {
   indentWithTab,
   selectLine,
   toggleBlockComment,
+  toggleComment,
+  moveLineUp,
+  moveLineDown,
+  copyLineUp,
+  copyLineDown,
+  deleteLine,
 } from "@codemirror/commands";
 import {
   HighlightStyle,
@@ -38,6 +45,8 @@ import {
   openSearchPanel,
   search,
   searchKeymap,
+  selectNextOccurrence,
+  selectSelectionMatches,
 } from "@codemirror/search";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { tags } from "@lezer/highlight";
@@ -85,6 +94,7 @@ const chinesePhrases = EditorState.phrases.of({
 const wrapping = new Compartment();
 const indentation = new Compartment();
 const wording = new Compartment();
+const bindings = new Compartment();
 let version = 0;
 
 /** Call when word wrap, the tab size or the interface language changed. */
@@ -115,6 +125,7 @@ function settingsExtensions(lines: Iterable<string>): Extension {
     wrapping.of(wrapExtension()),
     indentation.of(indentExtension(lines)),
     wording.of(wordingExtension()),
+    bindings.of(editorBindings()),
   ];
 }
 
@@ -124,6 +135,7 @@ export function settingsEffects(doc: Text) {
     wrapping.reconfigure(wrapExtension()),
     indentation.reconfigure(indentExtension(doc.iterLines())),
     wording.reconfigure(wordingExtension()),
+    bindings.reconfigure(editorBindings()),
   ];
 }
 
@@ -168,24 +180,54 @@ const openReplace: Command = (view) => {
   return true;
 };
 
-/** Shortcuts as VS Code has them, where CodeMirror's own defaults differ. */
-const vscodeKeymap: KeyBinding[] = [
-  {
-    key: "Ctrl-h",
-    mac: "Mod-Alt-f",
-    run: openReplace,
-    scope: "editor search-panel",
-    preventDefault: true,
-  },
-  // On Windows and Linux this takes Ctrl+G from "find next", which is F3 there.
-  { key: "Ctrl-g", run: gotoLine, preventDefault: true },
-  { key: "Mod-l", run: selectLine, preventDefault: true },
-  { key: "Shift-Alt-a", run: toggleBlockComment },
-  { key: "Alt-z", run: toggleWordWrap, preventDefault: true },
-  // Next and previous change, in the editing view and in the comparison.
-  { key: "Alt-F5", run: nextChange, preventDefault: true },
-  { key: "Shift-Alt-F5", run: previousChange, preventDefault: true },
+// The same compartment is reconfigured in the live editor and in its hidden
+// comparison state. Remove replaced defaults so the original keys stop firing.
+const commands: [Action, Command][] = [
+  ["find", openSearchPanel],
+  ["replace", openReplace],
+  ["goto", gotoLine],
+  ["wrap", toggleWordWrap],
+  ["next", nextChange],
+  ["previous", previousChange],
+  ["line", selectLine],
+  ["occurrence", selectNextOccurrence],
+  ["occurrences", selectSelectionMatches],
+  ["comment", toggleComment],
+  ["block", toggleBlockComment],
+  ["deleteLine", deleteLine],
+  ["up", moveLineUp],
+  ["down", moveLineDown],
+  ["copyUp", copyLineUp],
+  ["copyDown", copyLineDown],
 ];
+const managed = new Set(commands.map(([, run]) => run));
+const remaining = [
+  ...closeBracketsKeymap,
+  ...searchKeymap,
+  ...foldKeymap,
+  ...defaultKeymap,
+].filter(
+  (b) =>
+    !(b.run && managed.has(b.run)) &&
+    (navigator.platform.includes("Mac") || b.key !== "Mod-g"),
+);
+function editorBindings() {
+  const keys: KeyBinding[] = [];
+  for (const [action, run] of commands) {
+    const key = editorKey(action);
+    if (key)
+      keys.push({
+        key,
+        run,
+        preventDefault: true,
+        scope:
+          action === "replace" || action === "find"
+            ? "editor search-panel"
+            : "editor",
+      });
+  }
+  return keymap.of([...keys, ...remaining]);
+}
 
 /** Control and invisible characters, without tabs, line ends or a byte order mark. */
 const specialChars = new RegExp(
@@ -283,13 +325,6 @@ export async function fileExtensions(path: string): Promise<Extension> {
       eventFilter: (event) => event.altKey && event.shiftKey,
     }),
     search({ top: true }),
-    keymap.of([
-      ...vscodeKeymap,
-      ...closeBracketsKeymap,
-      ...searchKeymap,
-      ...foldKeymap,
-      ...defaultKeymap,
-    ]),
   ];
 }
 

@@ -11,6 +11,7 @@ import {
 import { revealKey } from "./file-info";
 import { t } from "./i18n";
 import { folderOf } from "./new-file";
+import { accelerator } from "./shortcuts";
 import { discardLabel } from "./operations";
 
 /** What the right-click menus act on and with. */
@@ -33,6 +34,8 @@ export interface AppMenuHost {
   /** The changes in a folder that can be discarded. */
   changedIn(folder: string): string[];
   discardMany(paths: string[]): Promise<unknown>;
+  canFormat(): boolean;
+  format(): void;
   externalEditor(): EditorChoice | undefined;
   /** Opens a file in the external editor; the open file after saving, at its cursor. */
   openInEditor(path: string): Promise<unknown>;
@@ -49,8 +52,6 @@ export interface AppMenuHost {
   /** Runs an action, reporting what went wrong. */
   run(action: () => Promise<unknown>): void;
 }
-
-const SHORTCUT_EXTERNAL = "CmdOrCtrl+Shift+A";
 
 /** The full path of a project file, with the separators of the system the root came from. */
 export function fullPath(root: string, path: string) {
@@ -81,7 +82,7 @@ export function setUpAppMenus(host: AppMenuHost) {
     if (!editor) return;
     return {
       label: t("context.openIn", { name: editor.name }),
-      shortcut: current ? SHORTCUT_EXTERNAL : undefined,
+      shortcut: current ? accelerator("external") : undefined,
       run: () => host.run(() => host.openInEditor(path)),
     };
   };
@@ -170,6 +171,12 @@ export function setUpAppMenus(host: AppMenuHost) {
     return [
       ...(view ? editorEntries(view) : []),
       "separator",
+      host.canFormat() && {
+        label: t("format.label"),
+        shortcut: accelerator("format"),
+        enabled: !host.busy(),
+        run: host.format,
+      },
       !!current?.exists && openIn(current.path, true),
     ];
   });

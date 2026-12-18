@@ -1,3 +1,4 @@
+import { keyLabel } from "./shortcuts";
 import { button, el, icon, type IconName } from "./dom";
 import { t } from "./i18n";
 import { recentProjects, type RecentProject } from "./recent";
@@ -174,7 +175,7 @@ export class ProjectMenu {
     nodes.push(
       item(t("menu.openFolder"), this.choose(actions.chooseHere), {
         icon: "folder-open",
-        hint: actions.shortcut("O"),
+        hint: keyLabel("open"),
         disabled: busy,
       }),
       item(t("menu.openInNewWindow"), this.choose(actions.chooseInNewWindow), {

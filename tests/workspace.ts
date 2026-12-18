@@ -276,7 +276,7 @@ function commitDocument(file: CommitPath) {
 }
 
 /** How many fetches the app started by itself. */
-let backgroundFetches = 0;
+let remoteChecks = 0;
 let modelSettings: ModelSettings | null = options.has("model")
   ? {
       provider: "custom",
@@ -431,7 +431,7 @@ const fixture = {
   setLfsElsewhere: (path: string) => void lfsElsewhere.add(path),
   /** Gives the remote `count` commits that the next fetch brings in. */
   setRemoteCommits: (count: number) => void (remoteCommits = count),
-  backgroundFetches: () => backgroundFetches,
+  remoteChecks: () => remoteChecks,
   /** Moves the app's update along, as the backend reports to every window. */
   setUpdate: (status: UpdateStatus) => {
     updateStatus = status;
@@ -664,18 +664,54 @@ function searchDisk(query: SearchQuery): SearchResults {
   };
 }
 
+// A terminal read stays pending until the shell has output. Keep bytes intact,
+// including a multi-byte character split between two reads.
+let terminalId = 0;
+let terminalRead: ((bytes: Uint8Array) => void) | undefined;
+let output: Uint8Array[] = [];
+function emitTerminal(bytes: Uint8Array) {
+  const resolve = terminalRead;
+  terminalRead = undefined;
+  if (resolve) resolve(bytes);
+  else output.push(bytes);
+}
+
 mockWindows("main");
 mockIPC(
   (command, args) => {
     const input = args as Record<string, unknown>;
     const path = input.path as string;
     if (
-      !/^(read_|list_|open_project|window_start|fetch_in_background|default_app_status|plugin:event|plugin:app|plugin:menu|plugin:resources|system_locale|set_locale|update_status|check_for_updates|restart_to_update|cancel_restart)/.test(
+      !/^(read_|list_|open_project|window_start|check_upstream|default_app_status|plugin:event|plugin:app|plugin:menu|plugin:resources|system_locale|set_locale|update_status|check_for_updates|restart_to_update|cancel_restart)/.test(
         command,
       )
     )
       calls.push({ command, args: input });
     switch (command) {
+      case "open_terminal": {
+        const prompt = new TextEncoder().encode("\x1b[32m行间\x1b[0m $ ");
+        output = [prompt.slice(0, 6), prompt.slice(6)];
+        return { id: ++terminalId, shell: "sh" };
+      }
+      case "read_terminal":
+        return (
+          output.shift() ??
+          new Promise<Uint8Array>((resolve) => {
+            terminalRead = resolve;
+          })
+        );
+      case "write_terminal":
+        emitTerminal(
+          new TextEncoder().encode(
+            input.data === "\x04" ? "" : String(input.data),
+          ),
+        );
+        return null;
+      case "resize_terminal":
+        return null;
+      case "close_terminal":
+        if (terminalRead) emitTerminal(new Uint8Array());
+        return null;
       case "get_model_settings":
         return operation(command, () => {}).then(() => modelSettings);
       case "save_model_settings": {
@@ -1029,16 +1065,22 @@ mockIPC(
           }
           branch.ahead = 0;
         });
+      case "check_upstream":
+        remoteChecks++;
+        return operation(command, () => {}).then(
+          () => remoteCommits !== null && remoteCommits !== branch.behind,
+        );
       case "fetch_remote":
-      case "fetch_in_background": {
-        if (command === "fetch_in_background") backgroundFetches++;
         return operation(command, () => {
           if (remoteCommits !== null) branch.behind = remoteCommits;
           branch.fetchedAt = Date.now();
-        }).then(() => (command === "fetch_remote" ? null : true));
-      }
+        });
       case "pull_branch":
-        return operation(command, () => void (branch.behind = 0));
+        return operation(command, () => {
+          remoteCommits = null;
+          branch.behind = 0;
+          branch.fetchedAt = Date.now();
+        });
       case "update_working_copy":
         return operation(command, () => void (workingCopy.revision += 1));
       case "discard_changes":

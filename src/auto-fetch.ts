@@ -3,77 +3,79 @@ import { CANCELLED, type Operations } from "./operations";
 import { preferences } from "./preferences";
 import type { Workspace } from "./workspace";
 
-/** How long after a fetch, by the app or in a terminal, the next one is due. */
-export const FETCH_PERIOD = 5 * 60_000;
-/** How often to check whether a fetch is due. */
+const CHECK_PERIOD = 5 * 60_000;
 const TICK = 60_000;
 
-/** Whether the branch has a remote to fetch from: its upstream's, or one to publish to. */
+/** Manual fetch can also use the remote a new branch would be published to. */
 export function canFetch(snapshot: Snapshot, remotes: boolean) {
   const { upstream, publication } = snapshot;
   return remotes && (!!upstream || (!!publication && "remote" in publication));
 }
 
-export interface AutoFetchHost {
-  refresh(): Promise<void>;
-  render(): void;
-}
-
-/**
- * Fetches in the background, so commits to pull show up without a trip to the terminal:
- * when a project opens, when the window comes back, and every few minutes while it shows.
- * It gives way to anything the user starts, and its failures stay out of the way.
- */
-export class AutoFetch {
+/** A remote check only knows whether the upstream ref changed since the last fetch. */
+export class RemoteCheck {
   running = false;
-  /** Why the last background fetch failed, until one succeeds. */
+  changed = false;
   failure = "";
-  private root?: string;
+  private target = "";
   private lastTried = 0;
 
   constructor(
     private readonly workspace: Workspace,
     private readonly operations: Operations,
-    private readonly host: AutoFetchHost,
+    private readonly render: () => void,
   ) {
     window.setInterval(() => void this.maybe(), TICK);
     document.addEventListener("visibilitychange", () => void this.maybe());
   }
 
-  /** Fetches if one is due and nothing stands in the way. */
+  /** A successful push also updates the tracking ref, without writing FETCH_HEAD. */
+  synced() {
+    this.changed = false;
+    this.failure = "";
+    this.lastTried = Date.now();
+    this.render();
+  }
+
   async maybe() {
-    const { workspace } = this;
-    const root = workspace.root;
-    if (root !== this.root) {
-      this.root = root;
+    const { root, snapshot, abilities } = this.workspace;
+    const { branch, upstream, fetchedAt } = snapshot;
+    const target =
+      root && upstream && abilities.remotes && preferences().autoFetch
+        ? JSON.stringify([root, branch, upstream, fetchedAt])
+        : "";
+    if (target !== this.target) {
+      this.target = target;
       this.lastTried = 0;
+      this.changed = false;
       this.failure = "";
+      this.render();
     }
     if (
+      !target ||
       !root ||
       this.running ||
       this.operations.busy ||
-      !preferences().autoFetch ||
       document.visibilityState === "hidden" ||
-      !canFetch(workspace.snapshot, workspace.abilities.remotes)
+      Date.now() - Math.max(this.lastTried, fetchedAt ?? 0) < CHECK_PERIOD
     )
       return;
-    const last = Math.max(this.lastTried, workspace.snapshot.fetchedAt ?? 0);
-    if (Date.now() - last < FETCH_PERIOD) return;
     this.lastTried = Date.now();
     this.running = true;
-    this.host.render();
+    this.render();
     try {
-      // False when it gave way to another Git operation; it is tried again later.
-      if (await api.fetchInBackground(root)) {
+      const changed = await api.checkUpstream(root);
+      if (target === this.target && changed !== null) {
+        this.changed = changed;
         this.failure = "";
-        if (workspace.root === root) await this.host.refresh();
       }
     } catch (error) {
-      if (!CANCELLED.includes(String(error))) this.failure = String(error);
+      if (target === this.target && !CANCELLED.includes(String(error)))
+        this.failure = String(error);
     } finally {
       this.running = false;
-      this.host.render();
+      this.render();
+      if (target !== this.target) void this.maybe();
     }
   }
 }

@@ -1,5 +1,7 @@
 import { api, type FileData, type Images, type Stored } from "./api";
 import { DocumentEditor, type DocumentMode } from "./document-editor";
+import { parserFor } from "./format";
+import { t } from "./i18n";
 import { fileExtensions } from "./editor";
 import { isMarkdown } from "./markdown";
 import {
@@ -32,6 +34,7 @@ export class DocumentSession {
   conflicted = false;
   loading = false;
   saving = false;
+  private formatRequest?: AbortController;
   /** For a picture other than SVG: both copies as last read. Such files have no editor. */
   images?: Images;
   /** Whether an SVG shows as a picture, or Markdown as a page, rather than as text. */
@@ -66,6 +69,51 @@ export class DocumentSession {
       !!this.file?.exists &&
       this.editor.text !== this.file.text
     );
+  }
+
+  get canFormat() {
+    return (
+      !!this.file?.exists &&
+      this.editor?.mode === "edit" &&
+      !this.preview &&
+      this.workspace.scope !== "history" &&
+      !this.conflicted &&
+      !this.loading &&
+      !!parserFor(this.path)
+    );
+  }
+  get formatting() {
+    return !!this.formatRequest;
+  }
+  cancelFormat() {
+    this.formatRequest?.abort();
+  }
+
+  async format() {
+    if (this.formatting) {
+      this.cancelFormat();
+      return;
+    }
+    if (!this.canFormat || this.saving || !this.editor) return;
+    const request = new AbortController();
+    this.formatRequest = request;
+    this.host.status();
+    try {
+      await this.editor.format(
+        this.path,
+        parserFor(this.path)!,
+        request.signal,
+      );
+    } catch (error) {
+      throw new Error(
+        t("format.failed", {
+          reason: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    } finally {
+      if (this.formatRequest === request) this.formatRequest = undefined;
+      this.host.status();
+    }
   }
 
   /** What the picture view shows, when the open file is shown as a picture. */
@@ -185,6 +233,7 @@ export class DocumentSession {
   }
 
   private unmount() {
+    this.cancelFormat();
     ++this.mountId;
     this.editor?.destroy();
     this.editor = undefined;
@@ -259,6 +308,7 @@ export class DocumentSession {
     )
       return;
     if (data.unchanged) return;
+    this.cancelFormat();
     if (this.dirty && !dropDraft) {
       // Keep the draft. Only a new Git base is taken over; a changed disk text is a conflict.
       this.conflicted =
@@ -295,6 +345,7 @@ export class DocumentSession {
   }
 
   async save() {
+    this.cancelFormat();
     const { project } = this.workspace;
     const { editor, file: target } = this;
     if (!this.dirty || !editor || !project || !target) return;
@@ -334,6 +385,7 @@ export class DocumentSession {
 
   /** Saves the current text, draft included, in another encoding. */
   async convert(encoding: string) {
+    this.cancelFormat();
     const { project } = this.workspace;
     const { editor, file } = this;
     if (!project || !editor || !file?.encoding) return;
@@ -377,6 +429,7 @@ export class DocumentSession {
   }
 
   show(mode: DocumentMode) {
+    this.cancelFormat();
     if (!this.editor || !this.file) return;
     this.preview = false;
     this.editor.show(mode, comparedWith(this.file));
@@ -399,6 +452,7 @@ export class DocumentSession {
 
   /** Shows the file as a preview: an SVG beside its committed copy, Markdown as a page. */
   showPreview() {
+    this.cancelFormat();
     if (!this.editor || !this.previewKind) return;
     this.preview = true;
     this.host.status();

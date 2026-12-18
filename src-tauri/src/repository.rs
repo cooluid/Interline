@@ -128,13 +128,13 @@ impl<'a> Repo<'a> {
     }
 
     fn network(&self, action: &str, args: &[&str]) -> Result<(), String> {
-        self.network_as(action, args, false)
+        self.network_as(action, args, false).map(drop)
     }
 
-    fn network_as(&self, action: &str, args: &[&str], background: bool) -> Result<(), String> {
+    fn network_as(&self, action: &str, args: &[&str], background: bool) -> Result<Vec<u8>, String> {
         let owned = self.network_env(background)?;
         let env: Vec<(&str, &OsStr)> = owned.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
-        self.check(action, args, None, &env).map(drop)
+        self.check(action, args, None, &env)
     }
 }
 
@@ -1037,13 +1037,13 @@ fn network_url(url: &str) -> bool {
     }
 }
 
-/// Why a fetch the app starts by itself must not run in this repository, if it must not.
-pub fn background_refusal(repo: &Repo) -> Result<Option<String>, String> {
+/// Reject unsafe repository settings before asking the remote about its refs.
+fn background_refusal(repo: &Repo, remote: &str) -> Result<Option<String>, String> {
     let refusal = || {
         Some(
             tr!(
-                "这个仓库的设置会让 Git 运行其他程序或读取本机路径，为安全起见不自动获取。可以手动获取。",
-                "This repository's settings would have Git run other programs or read local paths, so it isn't fetched automatically. You can still fetch by hand."
+                "这个仓库的设置会让 Git 运行其他程序或读取本机路径，为安全起见不自动检查。可以手动获取。",
+                "This repository's settings would have Git run other programs or read local paths, so it isn't checked automatically. You can still fetch by hand."
             )
             .to_owned(),
         )
@@ -1056,8 +1056,6 @@ pub fn background_refusal(repo: &Repo) -> Result<Option<String>, String> {
     {
         return Ok(refusal());
     }
-    let action = tr!("自动获取", "Background fetch");
-    let remote = fetch_remote(repo, action)?;
     let url = repo.value(&["config", "--get", &format!("remote.{remote}.url")])?;
     Ok(if url.as_deref().is_some_and(network_url) {
         None
@@ -1066,15 +1064,18 @@ pub fn background_refusal(repo: &Repo) -> Result<Option<String>, String> {
     })
 }
 
-/// A fetch the app starts by itself, to keep the counts of commits to pull current. Only
-/// network transports are allowed, whatever the configuration says, and nothing may prompt.
-pub fn fetch_in_background(repo: &Repo) -> Result<(), String> {
-    if let Some(reason) = background_refusal(repo)? {
+/// Compare the advertised ref with the last fetched upstream, never with local HEAD.
+/// ls-remote does not negotiate a pack or write FETCH_HEAD or remote-tracking refs.
+pub fn check_upstream(repo: &Repo) -> Result<bool, String> {
+    let action = tr!("检查远程更新", "Check for remote changes");
+    let branch = repo.branch(action)?;
+    let Some((remote, merge)) = repo.upstream(&branch)? else {
+        return Ok(false);
+    };
+    if let Some(reason) = background_refusal(repo, &remote)? {
         return Err(reason);
     }
-    let action = tr!("自动获取", "Background fetch");
-    let remote = fetch_remote(repo, action)?;
-    repo.network_as(
+    let refs = repo.network_as(
         action,
         &[
             "-c",
@@ -1087,13 +1088,26 @@ pub fn fetch_in_background(repo: &Repo) -> Result<(), String> {
             "protocol.ssh.allow=always",
             "-c",
             "protocol.git.allow=always",
-            "fetch",
-            "--prune",
-            "--quiet",
+            "ls-remote",
+            "--refs",
+            "--",
             &remote,
+            &merge,
         ],
         true,
-    )
+    )?;
+    upstream_changed(repo, &merge, &refs)
+}
+
+fn upstream_changed(repo: &Repo, merge: &str, refs: &[u8]) -> Result<bool, String> {
+    // ls-remote patterns can match a suffix. Only the exact ref counts.
+    let refs = String::from_utf8_lossy(refs);
+    let advertised = refs
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(oid, name)| (name == merge).then_some(oid));
+    let tracked = repo.value(&["rev-parse", "--verify", "--quiet", "@{upstream}"])?;
+    Ok(advertised != tracked.as_deref())
 }
 
 /// Where to switch: a local branch, a new local branch tracking a remote one (`origin/x`
@@ -1978,14 +1992,44 @@ mod tests {
         assert_eq!(after.behind, 1);
         assert!(after.fetched_at.is_some());
         assert!(after.fetched_at >= before.fetched_at);
+        std::fs::write(mine.join(".git/FETCH_HEAD"), "").unwrap();
+        assert!(workspace::git_snapshot(&mine).unwrap().fetched_at.is_none());
     }
 
     #[test]
-    fn background_fetch_stays_away_from_local_remotes_and_risky_settings() {
+    fn checks_the_remote_tip_against_the_tracking_ref_without_fetching() {
+        let (_f, mine, other) = remote_pair();
+        git(
+            &mine,
+            &["switch", "-q", "-c", "local", "--track", "origin/main"],
+        );
+        change_and_commit(&mine, "local.txt", "ours");
+        let check = || {
+            let refs = git(&mine, &["ls-remote", "--refs", "origin", "refs/heads/main"]);
+            with_repo(&mine, |repo| {
+                upstream_changed(repo, "refs/heads/main", refs.as_bytes())
+            })
+            .unwrap()
+        };
+        assert!(!check());
+        change_and_commit(&other, "b.txt", "theirs");
+        git(&other, &["push", "-q"]);
+        let before = workspace::git_snapshot(&mine).unwrap();
+        assert!(check());
+        let after = workspace::git_snapshot(&mine).unwrap();
+        assert_eq!(after.fetched_at, before.fetched_at);
+        assert_eq!(after.behind, 0);
+        with_repo(&mine, fetch).unwrap();
+        assert!(!check());
+        assert_eq!(workspace::git_snapshot(&mine).unwrap().behind, 1);
+    }
+
+    #[test]
+    fn background_check_stays_away_from_local_remotes_and_risky_settings() {
         let (_f, mine, _other) = remote_pair();
         // The test remote is a local folder, which only a fetch by hand may read.
-        let refused = with_repo(&mine, fetch_in_background).unwrap_err();
-        assert!(refused.contains("自动获取") || refused.contains("automatically"));
+        let refused = with_repo(&mine, check_upstream).unwrap_err();
+        assert!(refused.contains("自动检查") || refused.contains("automatically"));
         git(
             &mine,
             &[
@@ -1995,12 +2039,19 @@ mod tests {
                 "https://example.invalid/r.git",
             ],
         );
-        assert_eq!(with_repo(&mine, background_refusal).unwrap(), None);
+        assert_eq!(
+            with_repo(&mine, |repo| background_refusal(repo, "origin")).unwrap(),
+            None
+        );
         git(&mine, &["config", "core.sshCommand", "touch /tmp/owned"]);
-        assert!(with_repo(&mine, background_refusal).unwrap().is_some());
+        assert!(with_repo(&mine, |repo| background_refusal(repo, "origin"))
+            .unwrap()
+            .is_some());
         git(&mine, &["config", "--unset", "core.sshCommand"]);
         git(&mine, &["config", "include.path", "elsewhere"]);
-        assert!(with_repo(&mine, background_refusal).unwrap().is_some());
+        assert!(with_repo(&mine, |repo| background_refusal(repo, "origin"))
+            .unwrap()
+            .is_some());
 
         for url in [
             "https://github.com/a/b.git",

@@ -1,6 +1,10 @@
+import { isolateHistory } from "@codemirror/commands";
+import { indentUnit } from "@codemirror/language";
+import { formatSource } from "./format";
 import { EditorView } from "@codemirror/view";
 import {
   EditorSelection,
+  Text,
   Transaction,
   type EditorState,
   type Extension,
@@ -156,6 +160,46 @@ export class DocumentEditor {
     }).state;
     replaceState(this.view, this.active.state);
     this.view.scrollDOM.scrollTo(scrollLeft, scrollTop);
+  }
+
+  /** Work in CodeMirror offsets (one unit per newline). The editor's existing
+   * line separator and the session's encoding are applied only when saving. */
+  async format(filepath: string, parser: string, signal: AbortSignal) {
+    this.view.focus();
+    const state = this.content.state;
+    const indent = state.facet(indentUnit);
+    const source = state.doc.toString();
+    const result = await formatSource(
+      {
+        filepath,
+        parser,
+        source,
+        cursorOffset: state.selection.main.head,
+        useTabs: indent === "\t",
+        tabWidth: indent === "\t" ? state.tabSize : indent.length,
+      },
+      signal,
+    );
+    if (
+      !result ||
+      signal.aborted ||
+      this.mode !== "edit" ||
+      this.content.state.doc !== state.doc
+    )
+      return;
+    if (result.formatted !== source) {
+      this.view.dispatch({
+        changes: {
+          from: 0,
+          to: state.doc.length,
+          insert: Text.of(result.formatted.split("\n")),
+        },
+        selection: EditorSelection.cursor(result.cursorOffset),
+        annotations: isolateHistory.of("full"),
+        userEvent: "input.format",
+        scrollIntoView: true,
+      });
+    }
   }
 
   /** Applies changed settings to what is on screen; hidden pages follow when shown. */

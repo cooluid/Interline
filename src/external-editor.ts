@@ -1,11 +1,6 @@
 import { api, type EditorChoice } from "./api";
 import { preferences } from "./preferences";
 
-/** ⇧⌘A, as GitHub Desktop opens a repository in its external editor. */
-export const externalEditorKey = navigator.platform.includes("Mac")
-  ? "⇧⌘A"
-  : "Ctrl+Shift+A";
-
 /** The code editors installed on this machine, and the one that files open in. */
 export class ExternalEditors {
   list: EditorChoice[] = [];

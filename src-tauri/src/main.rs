@@ -14,6 +14,7 @@ mod repository;
 mod search;
 mod search_path;
 mod svn;
+mod terminal;
 mod text;
 mod update;
 mod vcs;
@@ -49,6 +50,7 @@ fn broken_state() -> &'static str {
 }
 
 struct OpenProject {
+    terminal: terminal::Slot,
     working_diff: Arc<large_diff::Slot>,
     history_diff: Arc<large_diff::Slot>,
     root: PathBuf,
@@ -378,7 +380,7 @@ fn another_running() -> String {
     tr!("另一个操作还没有完成", "Another operation is still running").into()
 }
 
-/// How long a fetch the app started by itself may take before it gives up.
+/// Time limit for a background remote check.
 const BACKGROUND_LIMIT: Duration = Duration::from_secs(90);
 
 /// Takes the window's operation slot. A user's operation stops a background one and waits
@@ -508,6 +510,7 @@ async fn open_project(
         .project
         .lock()
         .map_err(|_| broken_state())? = Some(OpenProject {
+        terminal: Arc::default(),
         working_diff: Arc::default(),
         history_diff: Arc::default(),
         root,
@@ -1014,19 +1017,17 @@ async fn fetch_remote(
     git_operation(&window, &state, &root, repository::fetch).await
 }
 
-/// A fetch the app starts by itself. Resolves to false when it did not run because another
-/// Git operation was running.
+/// None when the check gave way to another operation.
 #[tauri::command]
-async fn fetch_in_background(
+async fn check_upstream(
     root: String,
     window: tauri::Window,
     state: State<'_, Session>,
-) -> Result<bool, String> {
-    Ok(run_operation(&window, &state, &root, true, |work| {
-        repository::fetch_in_background(work.git()?)
+) -> Result<Option<bool>, String> {
+    run_operation(&window, &state, &root, true, |work| {
+        repository::check_upstream(work.git()?)
     })
-    .await?
-    .is_some())
+    .await
 }
 
 #[tauri::command]
@@ -1183,6 +1184,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_project,
+            terminal::open_terminal,
+            terminal::read_terminal,
+            terminal::write_terminal,
+            terminal::resize_terminal,
+            terminal::close_terminal,
             window_start,
             new_window,
             read_changes,
@@ -1217,7 +1223,7 @@ fn main() {
             read_conflict,
             resolve_conflict,
             fetch_remote,
-            fetch_in_background,
+            check_upstream,
             discard_changes,
             cancel_operation,
             system_locale,
@@ -1281,6 +1287,7 @@ mod tests {
     fn open(session: &Session, label: &str, root: &Path) {
         let watcher = watch::ProjectWatcher::start(root.to_path_buf(), true, None, || {}).unwrap();
         *session.window(label).unwrap().project.lock().unwrap() = Some(OpenProject {
+            terminal: Arc::default(),
             working_diff: Arc::default(),
             history_diff: Arc::default(),
             root: root.to_path_buf(),

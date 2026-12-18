@@ -5,7 +5,7 @@ import {
   type Snapshot,
   type WorkingCopy,
 } from "./api";
-import { externalEditorKey } from "./external-editor";
+import { keyLabel } from "./shortcuts";
 import { button, el, icon } from "./dom";
 import { preferences } from "./preferences";
 import { currentLocale, t } from "./i18n";
@@ -29,8 +29,7 @@ export interface ViewActions extends MarkdownHost {
   selectCommit(hash: string): void;
   moreCommits(): void;
   selectCommitFile(path: string): void;
-  /** Whether a background fetch is running, and why the last one failed. */
-  backgroundFetch(): { running: boolean; failure: string };
+  remoteCheck(): { running: boolean; changed: boolean; failure: string };
   /** Shows a project file in the Finder. */
   reveal(path: string): void;
   /** The code editor that files open in, if one is installed. */
@@ -40,7 +39,6 @@ export interface ViewActions extends MarkdownHost {
 }
 
 const DETACHED = "HEAD (no branch)";
-const quickOpenKey = navigator.platform.includes("Mac") ? "⌘P" : "Ctrl+P";
 
 function statusText(
   workspace: Workspace,
@@ -51,6 +49,7 @@ function statusText(
     return operations.cancelling
       ? t("status.cancelling")
       : operationLabels(operations.running);
+  if (doc.formatting) return t("format.running");
   if (doc.loading) return t("status.loading");
   if (doc.saving) return t("status.saving");
   if (doc.conflicted) return t("status.conflict");
@@ -155,6 +154,7 @@ function renderBranchActions(
   snapshot: Snapshot,
   repository: boolean,
   busy: boolean,
+  changed: boolean,
 ) {
   const { branch, upstream, publication, ahead, behind } = snapshot;
   const onBranch = !!branch && branch !== DETACHED;
@@ -167,7 +167,8 @@ function renderBranchActions(
   pull.hidden = push.hidden = !repository;
   el("publish-label").hidden = !publishing;
   el("diverged").hidden = !diverged;
-  el("behind").textContent = countLabel(behind);
+  el("behind").textContent = changed ? "●" : countLabel(behind);
+  el("behind").classList.toggle("remote-changed", changed);
   el("ahead").textContent = countLabel(ahead);
 
   pull.disabled = busy || !onBranch || !upstream || diverged;
@@ -194,9 +195,11 @@ function renderBranchActions(
   } else {
     label(
       "pull",
-      behind
-        ? t("pull.fromBehind", { upstream, count: behind })
-        : t("pull.from", { upstream }),
+      changed
+        ? t("pull.from", { upstream }) + "\n" + t("fetch.changed")
+        : behind
+          ? t("pull.fromBehind", { upstream, count: behind })
+          : t("pull.from", { upstream }),
     );
     label(
       "push",
@@ -283,11 +286,25 @@ export class View {
       change?.status !== "N" &&
       (!!editor || !!file.large || (file.tooLarge && !file.binary));
     el("file-tools").hidden = history || (!editor && !discardable && !openable);
+    const format = button("format");
+    format.hidden = !doc.canFormat;
+    format.disabled = operations.busy;
+    if (format.classList.contains("formatting") !== doc.formatting) {
+      format.classList.toggle("formatting", doc.formatting);
+      format.replaceChildren(icon(doc.formatting ? "close" : "format"));
+    }
+    format.title = t(doc.formatting ? "format.cancel" : "format.title", {
+      key: keyLabel("format"),
+    });
+    format.setAttribute(
+      "aria-label",
+      t(doc.formatting ? "format.cancel" : "format.label"),
+    );
     button("open-external").hidden = !openable;
     if (external)
       label(
         "open-external",
-        t("editor.open", { name: external.name, key: externalEditorKey }),
+        t("editor.open", { name: external.name, key: keyLabel("external") }),
       );
     el("view-modes").hidden = !editor;
     button("save").hidden = !editor;
@@ -404,11 +421,13 @@ export class View {
 
   /** The fetch button's tooltip, with how long ago the last fetch was. */
   describeFetch() {
-    const failure = this.actions.backgroundFetch().failure;
+    const { changed, failure } = this.actions.remoteCheck();
     const when = fetchedWhen(this.workspace.snapshot.fetchedAt);
     label(
       "fetch",
-      t("fetch.title", { when }) + (failure ? "\n" + failure : ""),
+      [t("fetch.title", { when }), changed && t("fetch.changed"), failure]
+        .filter(Boolean)
+        .join("\n"),
     );
   }
 
@@ -418,7 +437,6 @@ export class View {
     const { project, scope, snapshot } = workspace;
     const able = workspace.abilities;
     const busy = operations.busy;
-    button("open").disabled = busy;
     button("welcome-open").disabled = busy;
 
     const total = workspace.committablePaths.length;
@@ -472,7 +490,8 @@ export class View {
         })
       : (snapshot.branch === DETACHED ? t("branch.detachedHint") + "\n" : "") +
         t("branches.title", { branch: branch.textContent ?? "" });
-    renderBranchActions(snapshot, able.remotes, busy);
+    const check = this.actions.remoteCheck();
+    renderBranchActions(snapshot, able.remotes, busy, check.changed);
     button("properties").hidden = !able.properties;
     button("properties").disabled = busy;
     const update = button("update");
@@ -480,11 +499,10 @@ export class View {
     update.disabled = busy;
     label("update", t("update.title"));
     const fetch = button("fetch");
-    const background = this.actions.backgroundFetch();
     fetch.hidden = !canFetch(snapshot, able.remotes);
-    const fetching = operations.running === "fetch" || background.running;
+    const fetching = operations.running === "fetch" || check.running;
     fetch.classList.toggle("spinning", fetching);
-    fetch.disabled = busy || background.running;
+    fetch.disabled = busy;
     this.describeFetch();
     const cancel = button("cancel-operation");
     cancel.hidden = !operations.cancellable;
@@ -568,7 +586,7 @@ export class View {
       ? t("svn.note")
       : clean
         ? t("empty.cleanDetail")
-        : t("empty.chooseDetail", { key: quickOpenKey });
+        : t("empty.chooseDetail", { key: keyLabel("quick") });
     el("browse").hidden = scope === "files";
     this.status();
   }

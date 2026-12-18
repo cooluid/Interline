@@ -1,6 +1,9 @@
 import { DefaultAppSetting } from "./default-app";
 import { el } from "./dom";
-import { externalEditorKey, type ExternalEditors } from "./external-editor";
+import type { ExternalEditors } from "./external-editor";
+import { api } from "./api";
+import { keyLabel } from "./shortcuts";
+import { ShortcutSettings } from "./shortcut-settings";
 import { t } from "./i18n";
 import {
   onPreferencesChange,
@@ -11,15 +14,16 @@ import {
   type ThemeMode,
 } from "./preferences";
 
-export type Section = "general" | "appearance" | "editor" | "model" | "about";
+export type Section =
+  "general" | "appearance" | "editor" | "shortcuts" | "model" | "about";
 const SECTIONS: Section[] = [
   "general",
   "appearance",
   "editor",
+  "shortcuts",
   "model",
   "about",
 ];
-const isMac = navigator.platform.includes("Mac");
 
 const select = (id: string) => el<HTMLSelectElement>(id);
 const radios = (name: string) =>
@@ -34,6 +38,7 @@ export class SettingsDialog {
   private section: Section = "general";
   private version = "";
   private readonly defaultApp = new DefaultAppSetting();
+  private readonly shortcuts = new ShortcutSettings();
 
   constructor(
     version: () => Promise<string>,
@@ -44,6 +49,16 @@ export class SettingsDialog {
       tab.onclick = () => this.select(section);
       tab.onkeydown = (event) => this.moveBetweenTabs(event, section);
     }
+    el("about-github").onclick = async () => {
+      const error = el("about-error");
+      error.hidden = true;
+      try {
+        await api.openLink("https://github.com/cooluid/Interline");
+      } catch (reason) {
+        error.textContent = String(reason);
+        error.hidden = false;
+      }
+    };
     el("close-settings").onclick = () => this.dialog.close();
     // The section list has the focus when the window opens; its ring shows only once the
     // keyboard moves around, so that opening the window doesn't look like an error.
@@ -117,13 +132,14 @@ export class SettingsDialog {
   /** Rewrites text that is built in code rather than marked in the page. */
   localize() {
     el("wrap-hint").textContent = t("settings.wrap.hint", {
-      key: isMac ? "⌥Z" : "Alt+Z",
+      key: keyLabel("wrap"),
     });
     el("about-version").textContent = this.version
       ? t("settings.about.version", { version: this.version })
       : "";
     this.renderEditors();
     this.defaultApp.render();
+    if (this.section === "shortcuts") this.shortcuts.render();
   }
 
   /** The editors found on this machine, or a note on which ones are supported. */
@@ -138,7 +154,7 @@ export class SettingsDialog {
     field.disabled = !list.length;
     field.value = current?.id ?? "";
     el("external-editor-hint").textContent = list.length
-      ? t("settings.externalEditor.hint", { key: externalEditorKey })
+      ? t("settings.externalEditor.hint", { key: keyLabel("external") })
       : t("settings.externalEditor.noneHint");
   }
 
@@ -148,6 +164,7 @@ export class SettingsDialog {
 
   private select(section: Section) {
     this.section = section;
+    if (section === "shortcuts") this.shortcuts.render();
     for (const other of SECTIONS) {
       const chosen = other === section;
       const tab = this.tab(other);

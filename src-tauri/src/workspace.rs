@@ -514,12 +514,14 @@ fn git_folder(root: &Path) -> Option<PathBuf> {
     Some(root.join(target))
 }
 
-/// When `FETCH_HEAD` was last written, which every fetch and pull does.
+/// Git truncates FETCH_HEAD before contacting the remote. An empty file can mean
+/// an in-progress or failed download, not a refreshed tracking ref.
 fn fetch_time(root: &Path) -> Option<u64> {
-    let modified = fs::metadata(git_folder(root)?.join("FETCH_HEAD"))
-        .ok()?
-        .modified()
-        .ok()?;
+    let head = fs::metadata(git_folder(root)?.join("FETCH_HEAD")).ok()?;
+    if head.len() == 0 {
+        return None;
+    }
+    let modified = head.modified().ok()?;
     let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
     u64::try_from(since.as_millis()).ok()
 }

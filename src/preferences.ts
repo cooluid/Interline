@@ -1,5 +1,7 @@
 /** User settings that are not about a project, kept in localStorage. */
 
+import type { Shortcuts } from "./shortcuts";
+
 export type ThemeMode = "system" | "light" | "dark";
 export type Palette = "paper" | "slate" | "contrast";
 export type LocaleChoice = "system" | "zh-CN" | "en";
@@ -7,6 +9,7 @@ export type LocaleChoice = "system" | "zh-CN" | "en";
 export type ChangesView = "list" | "tree";
 
 export interface Preferences {
+  shortcuts: Shortcuts;
   theme: ThemeMode;
   palette: Palette;
   locale: LocaleChoice;
@@ -39,6 +42,7 @@ const KEY = "interline.preferences";
 const OLD_WRAP_KEY = "interline.wrap";
 
 const defaults: Preferences = {
+  shortcuts: {},
   theme: "system",
   palette: "paper",
   locale: "system",
@@ -64,6 +68,7 @@ function load(): Preferences {
   const pick = <T>(value: unknown, allowed: readonly T[], fallback: T) =>
     allowed.includes(value as T) ? (value as T) : fallback;
   return {
+    shortcuts: saved.shortcuts ?? {},
     theme: pick(saved.theme, ["system", "light", "dark"], defaults.theme),
     palette: pick(
       saved.palette,

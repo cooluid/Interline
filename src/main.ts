@@ -31,11 +31,13 @@ import {
 import { QuickOpen } from "./quick-open";
 import { ProjectSearch } from "./search";
 import { imageType } from "./image-view";
-import { AutoFetch } from "./auto-fetch";
+import { RemoteCheck } from "./auto-fetch";
 import { setUpAppMenus } from "./app-menus";
 import { setUpContextMenus } from "./context-menu";
 import { inFolder, nameChecker, typedName } from "./new-file";
 import { ConflictDialog, PropertyDialog } from "./svn-dialogs";
+import { actionFor, combination, keyLabel } from "./shortcuts";
+import { TerminalPanel } from "./terminal";
 import { History } from "./history";
 import { BranchMenu } from "./branch-menu";
 import { forgetProject, onRecentChange, rememberProject } from "./recent";
@@ -58,8 +60,11 @@ iconsInPage();
 
 /** Text set from code rather than marked in the page: tooltips that name a shortcut. */
 function localizeChrome() {
-  el("open").title = t("open.title", { key: shortcut("O") });
-  el("save").title = t("save.title", { key: shortcut("S") });
+  el("welcome-open").title = t("open.title", { key: keyLabel("open") });
+  el("terminal-toggle").title = t("terminal.toggle", {
+    key: keyLabel("terminal"),
+  });
+  el("save").title = t("save.title", { key: keyLabel("save") });
   el<HTMLTextAreaElement>("commit-message").placeholder = t(
     "commit.placeholder",
     { key: shortcut("↩") },
@@ -67,7 +72,7 @@ function localizeChrome() {
   button("settings").title = t("settings.buttonTitle", {
     key: shortcut(","),
   });
-  describeSidebar(shortcut("B"));
+  describeSidebar(keyLabel("sidebar"));
 }
 localizeChrome();
 
@@ -99,6 +104,11 @@ const operations = new Operations(workspace, doc, {
   notify: (message) => showError(message),
   trashName: () => t(isMac ? "trash.mac" : "trash.other"),
 });
+const terminal = new TerminalPanel(showError, () => {
+  if (doc.editor && !doc.preview && workspace.scope !== "history")
+    doc.editor.focus();
+  else button("terminal-toggle").focus();
+});
 const properties = new PropertyDialog(workspace, operations);
 const conflicts = new ConflictDialog(workspace, operations);
 const svnPanel = () =>
@@ -110,10 +120,7 @@ async function selectChange(path: string) {
   await doc.select(path);
 }
 
-const autoFetch = new AutoFetch(workspace, operations, {
-  refresh: () => refresh(),
-  render: () => view.status(),
-});
+const remoteCheck = new RemoteCheck(workspace, operations, () => view.status());
 new BranchMenu({
   root: () => workspace.root,
   busy: () => operations.busy || !workspace.abilities.branches,
@@ -145,10 +152,7 @@ const view: View = new View(
     selectCommitFile: (path) => run(() => history.selectFile(path)),
     renderAssistant: () => assistant.render(),
     select: (path) => run(() => selectChange(path)),
-    backgroundFetch: () => ({
-      running: autoFetch.running,
-      failure: autoFetch.failure,
-    }),
+    remoteCheck: () => remoteCheck,
     reveal: (path) =>
       run(async () => {
         if (workspace.root) await api.revealFile(workspace.root, path);
@@ -314,6 +318,7 @@ function run(action: () => Promise<unknown>) {
 async function refresh(dropDraft = false) {
   const result = await workspace.refresh();
   if (!result) return;
+  void remoteCheck.maybe();
   if (result.changed) view.tree();
   await doc.refresh(() => workspace.isLatest(result.revision), dropDraft);
   // A commit, pull or checkout may have changed the history being shown.
@@ -386,6 +391,7 @@ async function queuedRefresh() {
 /** Switches the sidebar at once; the list it shows is brought up to date after. */
 async function setScope(next: Scope) {
   if (!workspace.setScope(next, doc.path)) return;
+  if (next === "history") doc.cancelFormat();
   view.fileTree.stopNaming(false);
   view.tree();
   if (next === "search") await projectSearch.refresh();
@@ -410,6 +416,7 @@ async function activate(folder: string, file: string | null = null) {
   }
   // Another window has it open, and has come to the front.
   if (!next) return;
+  terminal.setProject(next);
   const message = el<HTMLTextAreaElement>("commit-message");
   if (previous) messageDrafts.set(previous, message.value);
   message.value = messageDrafts.get(next.root) ?? "";
@@ -430,7 +437,6 @@ async function activate(folder: string, file: string | null = null) {
   );
   if (workspace.scope === "changes" && first && !doc.path)
     await doc.select(first);
-  void autoFetch.maybe();
 }
 
 /** A file or folder from the Finder: its project opens here, unless this one has it open. */
@@ -516,6 +522,8 @@ setUpAppMenus({
     workspace.scope !== "history" &&
     workspace.scope !== "search",
   newFile,
+  canFormat: () => doc.canFormat && !doc.formatting,
+  format: formatDocument,
   externalEditor: () => editors.current,
   openInEditor: (path) => openExternally(path),
   reveal: async (path) => {
@@ -548,8 +556,7 @@ async function reload() {
 el("error").querySelector("button")!.onclick = () => {
   el("error").hidden = true;
 };
-for (const id of ["open", "welcome-open"])
-  button(id).onclick = () => run(chooseProject);
+button("welcome-open").onclick = () => run(chooseProject);
 button("settings").onclick = () => run(() => assistant.configure());
 button("generate-message").onclick = () => run(() => assistant.generate());
 button("changes").onclick = () => run(() => setScope("changes"));
@@ -561,6 +568,10 @@ button("changes-view").onclick = () =>
   });
 for (const id of ["files", "browse"])
   button(id).onclick = () => run(() => setScope("files"));
+function formatDocument() {
+  if (!operations.busy) run(() => doc.format());
+}
+button("format").onclick = formatDocument;
 button("save").onclick = () => run(save);
 button("discard").onclick = () => run(() => operations.discard());
 button("discard-selected").onclick = () =>
@@ -576,7 +587,10 @@ button("resolve").onclick = () => run(() => conflicts.show(doc.path));
 button("fetch").onclick = () => run(() => operations.fetch());
 // The tooltip says how long ago the last fetch was, which changes as time passes.
 button("fetch").onpointerenter = () => view.describeFetch();
-button("push").onclick = () => run(() => operations.push());
+button("push").onclick = () =>
+  run(async () => {
+    if (await operations.push()) remoteCheck.synced();
+  });
 button("cancel-operation").onclick = () => run(() => operations.cancel());
 el("commit-panel").onsubmit = (event) => {
   event.preventDefault();
@@ -607,27 +621,55 @@ button("edit-mode").onclick = () => doc.show("edit");
 button("preview-mode").onclick = () => doc.showPreview();
 button("open-external").onclick = () => run(openExternally);
 
-// ⇧⌘A (Ctrl+Shift+A) opens the file in the external editor, and ⇧⌘F (Ctrl+Shift+F)
-// searches the project's files. Taken before the editor sees them: on Windows and Linux,
-// CodeMirror would select everything first (Ctrl+A), moving the cursor whose line the
-// external editor is to show.
+// Global actions take precedence over editor shortcuts. A terminal owns its
+// keystrokes except for the single binding that hides it.
 window.addEventListener(
   "keydown",
-  (e) => {
-    const key = e.key.toLowerCase();
+  (event) => {
+    if (settingsDialog.open || svnPanel() || event.isComposing) return;
+    const key = combination(event);
+    if (!key) return;
+    const action = actionFor(key);
+    if (quickOpen.open && action !== "quick") return;
     if (
-      (key === "a" || key === "f") &&
-      e.shiftKey &&
-      !e.altKey &&
-      (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
-      !settingsDialog.open &&
-      !assistant.settings.open &&
-      !quickOpen.open &&
-      !svnPanel()
-    ) {
-      e.preventDefault();
-      e.stopPropagation();
-      run(key === "a" ? openExternally : () => findInFiles(true));
+      el("terminal-panel").contains(event.target as Node) &&
+      action !== "terminal"
+    )
+      return;
+    const use = (callback: () => void) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) callback();
+    };
+    if (!isMac && key === "Ctrl+Shift+N") return use(projectActions.newWindow);
+    if (key === (isMac ? "Cmd+Comma" : "Ctrl+Comma"))
+      return use(() => run(() => assistant.configure()));
+    switch (action) {
+      case "terminal":
+        if (workspace.project) use(() => terminal.toggle());
+        break;
+      case "format":
+        if (!typingInField(event.target) && doc.canFormat) use(formatDocument);
+        break;
+      case "external":
+        use(() => run(openExternally));
+        break;
+      case "search":
+        use(() => run(() => findInFiles(true)));
+        break;
+      case "quick":
+        use(() => quickOpen.show());
+        break;
+      case "sidebar":
+        use(toggleSidebar);
+        break;
+      case "open":
+      case "save":
+        use(() => {
+          projectMenu.hide(false);
+          run(action === "open" ? chooseProject : save);
+        });
+        break;
     }
   },
   true,
@@ -637,94 +679,35 @@ el("tree").onkeydown = (event) =>
   view.fileTree.navigate(event, (path) => {
     if (!doc.dirty && !path.endsWith("/")) run(() => doc.select(path));
   });
-window.addEventListener("keydown", (e) => {
-  if (svnPanel()) return;
-  // On macOS the File menu's New Window item has the shortcut.
+
+// CodeMirror handles its own bindings first. The file tree and the paged
+// comparison also offer find and change navigation.
+window.addEventListener("keydown", (event) => {
   if (
-    !isMac &&
-    e.ctrlKey &&
-    e.shiftKey &&
-    !e.altKey &&
-    e.key.toLowerCase() === "n"
-  ) {
-    e.preventDefault();
-    projectActions.newWindow();
+    event.defaultPrevented ||
+    document.querySelector("dialog[open]") ||
+    el("terminal-panel").contains(event.target as Node)
+  )
     return;
-  }
-  if (
-    view.activeLarge.active &&
-    !quickOpen.open &&
-    !settingsDialog.open &&
-    !assistant.settings.open
-  ) {
-    if (e.key === "F5" && e.altKey && !e.ctrlKey && !e.metaKey) {
-      e.preventDefault();
-      view.activeLarge.move(e.shiftKey ? -1 : 1);
-      return;
-    }
-    if (
-      e.key.toLowerCase() === "f" &&
-      (isMac ? e.metaKey : e.ctrlKey) &&
-      !e.shiftKey &&
-      !e.altKey &&
-      !typingInField(e.target)
-    ) {
-      e.preventDefault();
-      view.activeLarge.find();
-      return;
-    }
-  }
-  // ⌥F5 and ⇧⌥F5 also work from the file tree: they go to the open file's changes.
-  if (
-    e.key === "F5" &&
-    e.altKey &&
-    !e.metaKey &&
-    !e.ctrlKey &&
-    !e.defaultPrevented &&
-    !typingInField(e.target) &&
+  const action = actionFor(combination(event));
+  if (action !== "find" && action !== "next" && action !== "previous") return;
+  const direction = action === "previous" ? -1 : 1;
+  if (view.activeLarge.active) {
+    event.preventDefault();
+    if (action === "find") view.activeLarge.find();
+    else view.activeLarge.move(direction);
+  } else if (
+    !typingInField(event.target) &&
     doc.editor &&
     !doc.preview &&
     workspace.scope !== "history"
   ) {
-    e.preventDefault();
-    doc.editor.focus();
-    doc.editor.goToChange(e.shiftKey ? -1 : 1);
-    return;
-  }
-  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-  const key = e.key.toLowerCase();
-  if (assistant.settings.open) return;
-  if (key === "p" && (isMac ? e.metaKey : e.ctrlKey)) {
-    // Also keeps the webview from opening its print dialog.
-    e.preventDefault();
-    quickOpen.show();
-    return;
-  }
-  if (quickOpen.open) return;
-  if (key === ",") {
-    e.preventDefault();
-    run(() => assistant.configure());
-    return;
-  }
-  if (key === "b" && (isMac ? e.metaKey : e.ctrlKey)) {
-    e.preventDefault();
-    toggleSidebar();
-    return;
-  }
-  if (key === "o" || key === "s") {
-    e.preventDefault();
-    projectMenu.hide(false);
-    run(key === "o" ? chooseProject : save);
-  } else if (
-    key === "f" &&
-    (isMac ? e.metaKey : e.ctrlKey) &&
-    !e.defaultPrevented &&
-    !typingInField(e.target) &&
-    doc.editor
-  ) {
-    // Find also works from the file tree, as in VS Code's editor area.
-    e.preventDefault();
-    doc.editor.find();
+    event.preventDefault();
+    if (action === "find") doc.editor.find();
+    else {
+      doc.editor.focus();
+      doc.editor.goToChange(direction);
+    }
   }
 });
 
@@ -762,8 +745,20 @@ async function applyLocale() {
 
 onPreferencesChange((next, previous) => {
   applyAppearance(next);
-  if (next.wrap !== previous.wrap || next.tabSize !== previous.tabSize)
+  const rebound = next.shortcuts !== previous.shortcuts;
+  if (
+    rebound ||
+    next.wrap !== previous.wrap ||
+    next.tabSize !== previous.tabSize
+  )
     editorSettingsChanged();
+  if (rebound) {
+    localizeChrome();
+    settingsDialog.localize();
+    view.historyView.localize();
+    projectMenu.refresh();
+    view.tree();
+  }
   if (next.changesView !== previous.changesView) view.tree();
   if (next.externalEditor !== previous.externalEditor) view.status();
   if (
@@ -772,13 +767,13 @@ onPreferencesChange((next, previous) => {
     next.changesView !== previous.changesView
   )
     view.history();
-  if (next.autoFetch && !previous.autoFetch) void autoFetch.maybe();
+  if (next.autoFetch !== previous.autoFetch) void remoteCheck.maybe();
   if (next.autoUpdate && !previous.autoUpdate) updates.maybe();
   if (
     next.sidebarHidden !== previous.sidebarHidden ||
     next.sidebarWidth !== previous.sidebarWidth
   )
-    describeSidebar(shortcut("B"));
+    describeSidebar(keyLabel("sidebar"));
   doc.editor?.applySettings();
   if (next.locale !== previous.locale) run(applyLocale);
 });
@@ -833,7 +828,6 @@ async function start() {
   window.addEventListener("focus", () => {
     if (!workspace.project) return;
     queueRefresh();
-    void autoFetch.maybe();
   });
   void editors.load();
   // Updates are a convenience: when they cannot start, the app works on without them.

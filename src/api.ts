@@ -346,6 +346,20 @@ export interface ModelSettings {
 }
 
 export const api = {
+  openTerminal: (root: string, cols: number, rows: number) =>
+    invoke<{ id: number; shell: string }>("open_terminal", {
+      root,
+      cols,
+      rows,
+    }),
+  readTerminal: (root: string, id: number) =>
+    invoke<ArrayBuffer>("read_terminal", { root, id }),
+  writeTerminal: (root: string, id: number, data: string) =>
+    invoke<void>("write_terminal", { root, id, data }),
+  resizeTerminal: (root: string, id: number, cols: number, rows: number) =>
+    invoke<void>("resize_terminal", { root, id, cols, rows }),
+  closeTerminal: (root: string, id: number) =>
+    invoke<void>("close_terminal", { root, id }),
   modelSettings: () => invoke<ModelSettings | null>("get_model_settings"),
   saveModel: (settings: ModelSettings, key: string | null) =>
     invoke<ModelSettings>("save_model_settings", { settings, key }),
@@ -479,9 +493,9 @@ export const api = {
   updateWorkingCopy: (root: string) =>
     invoke<string | null>("update_working_copy", { root }),
   fetchRemote: (root: string) => invoke<void>("fetch_remote", { root }),
-  /** Resolves to false when it gave way to another Git operation. */
-  fetchInBackground: (root: string) =>
-    invoke<boolean>("fetch_in_background", { root }),
+  /** Whether the upstream changed since the last fetch. Null if another operation won. */
+  checkUpstream: (root: string) =>
+    invoke<boolean | null>("check_upstream", { root }),
   /** Restores files to the last commit; their current copies go to the trash. */
   discardChanges: (root: string, paths: string[]) =>
     invoke<void>("discard_changes", { root, paths }),

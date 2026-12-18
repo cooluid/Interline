@@ -178,10 +178,6 @@ svg {
 .titlebar-sidebar .icon-button:hover {
   background: var(--line);
 }
-.titlebar-actions {
-  display: flex;
-  gap: 2px;
-}
 /* The name shows whole or not at all: without room beside the mark it wraps onto a second
    line, which the one-line-high brand hides. */
 .brand {
@@ -1093,6 +1089,10 @@ footer {
     11px "IBM Plex Mono",
     monospace;
   color: var(--ink);
+}
+.commit-count.remote-changed {
+  color: var(--accent);
+  font-size: 9px;
 }
 .commit-count:empty {
   display: none;
@@ -3287,4 +3287,181 @@ footer {
   background: var(--accent);
   color: var(--bg);
   border-radius: 2px;
+}
+
+#terminal-toggle {
+  gap: 5px;
+  height: 23px;
+  padding-inline: 5px;
+  margin-left: -5px;
+  border-radius: 5px;
+  flex: none;
+}
+#terminal-toggle svg {
+  width: 14px;
+  height: 14px;
+}
+#terminal-toggle:hover,
+#terminal-toggle[aria-expanded="true"] {
+  color: var(--ink);
+  background: var(--surface);
+}
+#terminal-panel {
+  height: clamp(150px, 32vh, 320px);
+  max-height: 65%;
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  border-top: 1px solid var(--line);
+}
+#terminal-resize {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -4px;
+  height: 8px;
+  z-index: 2;
+  cursor: row-resize;
+  touch-action: none;
+}
+#terminal-resize:is(:hover, :focus-visible) {
+  background: linear-gradient(
+    transparent 3px,
+    var(--accent) 3px 5px,
+    transparent 5px
+  );
+}
+.terminal-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 0 16px;
+  background: var(--surface);
+  color: var(--soft);
+  font-size: 12px;
+  user-select: none;
+}
+.terminal-head strong {
+  font-weight: 600;
+  color: var(--ink);
+  margin-right: 7px;
+  white-space: nowrap;
+}
+#terminal-shell {
+  font-size: 11px;
+  color: var(--green);
+  white-space: nowrap;
+}
+#terminal-project {
+  font-size: 11px;
+  min-width: 0;
+  margin-right: auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.terminal-head button {
+  flex: none;
+}
+.terminal-head svg {
+  width: 14px;
+  height: 14px;
+}
+#terminal-screen {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  margin: 8px 4px 4px 15px;
+}
+#terminal-screen .xterm {
+  height: 100%;
+}
+@media (max-width: 800px) {
+  #terminal-toggle span {
+    display: none;
+  }
+}
+
+#terminal-screen .xterm .xterm-viewport {
+  background-color: var(--bg);
+}
+#terminal-screen .xterm .composition-view {
+  background: var(--surface);
+  color: var(--ink);
+}
+#format.formatting {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+#format:disabled {
+  opacity: 0.45;
+}
+
+#about-github {
+  margin-top: 12px;
+  color: var(--accent);
+}
+#about-error,
+#shortcut-notice.problem {
+  color: var(--red);
+}
+#panel-shortcuts .settings-header {
+  position: sticky;
+  top: -26px;
+  padding: 22px 0 12px;
+  margin: -22px 0 0;
+  z-index: 1;
+  background: var(--bg);
+}
+.shortcut-tools,
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.shortcut-tools {
+  margin: 14px 0 8px;
+}
+.shortcut-tools input {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 10px;
+  outline-color: var(--accent);
+}
+.shortcut-row {
+  font-size: 13px;
+  padding: 7px 9px 7px 14px;
+}
+.shortcut-row span {
+  margin-right: auto;
+}
+.shortcut-bind {
+  font:
+    12px "IBM Plex Mono",
+    monospace;
+  min-width: 72px;
+  min-height: 28px;
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 4px 9px;
+  box-shadow: 0 1px 0 var(--line);
+  border: 1px solid var(--line);
+}
+.shortcut-bind:hover,
+.shortcut-bind.recording {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+#shortcut-reset-all:disabled,
+.shortcut-row button:disabled {
+  opacity: 0.35;
 }

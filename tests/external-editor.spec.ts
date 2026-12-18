@@ -63,7 +63,10 @@ test("设置里选择外部编辑器", async ({ page }) => {
   await page.keyboard.press((await modifier(page)) + "+,");
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: "编辑器" }).click();
-  const choice = dialog.getByLabel("外部编辑器");
+  const choice = dialog.getByRole("combobox", {
+    name: "外部编辑器",
+    exact: true,
+  });
   await expect(choice).toHaveValue("vscode");
   await choice.selectOption("Zed");
   await dialog.getByRole("button", { name: "关闭" }).click();
@@ -89,7 +92,9 @@ test("没有找到支持的编辑器时不显示按钮，设置里说明支持�
   await page.keyboard.press((await modifier(page)) + "+,");
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: "编辑器" }).click();
-  await expect(dialog.getByLabel("外部编辑器")).toBeDisabled();
+  await expect(
+    dialog.getByRole("combobox", { name: "外部编辑器", exact: true }),
+  ).toBeDisabled();
   await expect(dialog.locator("#external-editor-hint")).toContainText(
     "Visual Studio Code、Cursor",
   );
