@@ -5,6 +5,7 @@ import {
   type Images,
 } from "./api";
 import { currentLocale, t } from "./i18n";
+import { icon } from "./dom";
 
 /** Picture formats shown as pictures, by file extension. */
 const TYPES: Record<string, string> = {
@@ -129,12 +130,15 @@ function sameShown(a?: Pictures, b?: Pictures) {
  */
 export class ImageView {
   private shown?: Pictures;
+  private resize?: ResizeObserver;
 
   constructor(private readonly container: HTMLElement) {}
 
   show(pictures?: Pictures) {
     if (sameShown(pictures, this.shown)) return;
     this.shown = pictures;
+    this.resize?.disconnect();
+    this.resize = undefined;
     this.container.replaceChildren();
     if (!pictures) return;
     const { before, after, status } = pictures;
@@ -151,7 +155,92 @@ export class ImageView {
     else if (after)
       grid.append(this.side(after, status === "A" ? t("image.added") : ""));
     else if (before) grid.append(this.side(before, t("image.deleted")));
-    this.container.append(grid);
+    this.container.append(
+      this.zoomControls(grid, isRaster(pictures.name)),
+      grid,
+    );
+  }
+
+  private zoomControls(grid: HTMLElement, raster: boolean) {
+    const bar = document.createElement("div");
+    bar.className = "picture-zoom";
+    bar.hidden = true;
+    const control = (title: string, content: string | SVGElement) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.title = title;
+      button.setAttribute("aria-label", title);
+      button.append(content);
+      return button;
+    };
+    const fit = control(t("image.fit"), t("image.fit"));
+    const actual = control(t("image.actual"), "1:1");
+    const minus = control(t("image.zoomOut"), icon("minus"));
+    const plus = control(t("image.zoomIn"), icon("plus"));
+    const percent = document.createElement("output");
+    bar.append(fit, actual, minus, percent, plus);
+
+    const steps = [
+      0.0625, 0.125, 0.25, 0.5, 0.75, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32,
+    ];
+    const max = steps[steps.length - 1];
+    let manual: number | undefined;
+    let scale = 1;
+    const update = () => {
+      const images = [...grid.querySelectorAll("img")].filter(
+        (image) => image.naturalWidth,
+      );
+      if (!images.length) return;
+      bar.hidden = false;
+      // A shared scale keeps changes in dimensions visible across the two copies.
+      const available = Math.min(
+        ...images.map((image) => {
+          const frame = image.parentElement!;
+          return Math.min(
+            (frame.clientWidth - 32) / image.naturalWidth,
+            (frame.clientHeight - 32) / image.naturalHeight,
+          );
+        }),
+      );
+      if (available <= 0) return;
+      const fitted =
+        raster && available >= 2 ? Math.floor(available) : available;
+      scale = manual ?? Math.min(fitted, max);
+      for (const image of images) {
+        const frame = image.parentElement!;
+        const x =
+          (frame.scrollLeft + frame.clientWidth / 2) / frame.scrollWidth;
+        const y =
+          (frame.scrollTop + frame.clientHeight / 2) / frame.scrollHeight;
+        image.style.width = image.naturalWidth * scale + "px";
+        image.style.height = image.naturalHeight * scale + "px";
+        image.classList.toggle("pixelated", raster && scale > 1);
+        frame.scrollLeft = x * frame.scrollWidth - frame.clientWidth / 2;
+        frame.scrollTop = y * frame.scrollHeight - frame.clientHeight / 2;
+      }
+      percent.value =
+        scale < 0.1
+          ? (scale * 100).toFixed(1) + "%"
+          : Math.round(scale * 100) + "%";
+      fit.setAttribute("aria-pressed", String(manual === undefined));
+      actual.setAttribute("aria-pressed", String(manual === 1));
+      minus.disabled = scale <= steps[0];
+      plus.disabled = scale >= max;
+    };
+    const zoom = (value?: number) => {
+      manual = value;
+      update();
+    };
+    fit.onclick = () => zoom();
+    actual.onclick = () => zoom(1);
+    minus.onclick = () =>
+      zoom([...steps].reverse().find((step) => step < scale));
+    plus.onclick = () => zoom(steps.find((step) => step > scale));
+    grid.addEventListener("load", update, true);
+    this.resize = new ResizeObserver(update);
+    for (const frame of grid.querySelectorAll(".picture-frame"))
+      this.resize.observe(frame);
+    return bar;
   }
 
   /** Builds the view again in the current language. */

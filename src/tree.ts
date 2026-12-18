@@ -141,13 +141,17 @@ function sortedChildren(node: Node) {
 const CONFIG = /^(YAML|TOML|Properties files|XML|Dockerfile|Nginx|CMake)$/;
 const kinds = new Map<string, IconName>();
 
-/** An icon for the file's kind, judged by the same language lookup as highlighting. */
 export function fileIcon(name: string): IconName {
   let kind = kinds.get(name);
   if (kind) return kind;
   const language = describe(name)?.name;
+  const binary = fileKind(name);
   if (imageType(name)) kind = "image";
-  else if (fileKind(name)) kind = fileKind(name)!.icon;
+  else if (binary) kind = binary.icon;
+  else if (/\.(tres|res)$/i.test(name)) kind = "resource";
+  else if (/\.(tscn|scn)$/i.test(name)) kind = "scene";
+  else if (/\.(gd|gdshader)$/i.test(name)) kind = "script";
+  else if (/\.(import|godot|uid)$/i.test(name)) kind = "config";
   else if (!language || language === "Markdown") kind = "text";
   else if (language === "JSON") kind = "json";
   else if (/^(CSS|SCSS|Sass|LESS)$/.test(language)) kind = "braces";
@@ -233,7 +237,10 @@ function row(entry: Entry, options: TreeOptions) {
   if (options.flat && folder) {
     const hint = document.createElement("span");
     hint.className = "row-folder";
-    hint.textContent = folder;
+    const path = document.createElement("bdi");
+    path.dir = "ltr";
+    path.textContent = folder;
+    hint.append(path);
     item.append(hint);
   }
   if (node.children && depth === 0 && options.svnRoots?.includes(node.path)) {
@@ -304,6 +311,7 @@ export class FileTree {
   render(options: TreeOptions) {
     const focused = this.focusedPath();
     this.options = options;
+    this.container.classList.toggle("flat", !!options.flat);
     this.entries = this.list(options);
     this.index = new Map(
       this.entries.map((entry, index) => [entry.node.path, index]),

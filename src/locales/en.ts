@@ -265,6 +265,10 @@ export const en: Record<keyof typeof zh, Message> = {
   "markdown.missingImage": "image not found",
   "markdown.missingFile": "The project has no {path}",
   "image.before": "Before",
+  "image.fit": "Fit",
+  "image.actual": "Actual size",
+  "image.zoomOut": "Zoom out",
+  "image.zoomIn": "Zoom in",
   "image.after": "After",
   "image.added": "Added",
   "image.deleted": "Deleted",
@@ -465,7 +469,6 @@ export const en: Record<keyof typeof zh, Message> = {
   "settings.model.summary":
     "The model service that writes commit messages when you click Generate.",
   "settings.shortcuts": "Keyboard Shortcuts",
-  "settings.github": "View on GitHub",
   "keys.help":
     "Click a shortcut and press new keys. Esc cancels, Backspace unbinds.",
   "keys.filter": "Search actions or shortcuts",
@@ -549,9 +552,9 @@ export const en: Record<keyof typeof zh, Message> = {
   "settings.externalEditor.noneHint":
     "Works with Visual Studio Code, Cursor, Windsurf, VSCodium, Zed, Sublime Text and Xcode. Reopen Settings after installing one.",
   "settings.about.version": "Version {version}",
-  "settings.about.summary":
-    "A desktop app for reviewing local changes, editing text, and committing and pushing.",
-  "settings.about.credits": "Built with Tauri and CodeMirror · MIT License",
+  "settings.about.summary": "See what changes between the lines.",
+  "settings.about.credits": "Independently designed and built by cooluid",
+  "settings.about.feedback": "Send feedback",
   "update.check": "Check for Updates",
   "update.unsupported": "Development builds don't check for updates.",
   "update.checking": "Checking for updates…",

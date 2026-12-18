@@ -628,14 +628,10 @@ aside {
 #commit-file:empty {
   display: none;
 }
-#commit-editor,
-#commit-images {
+#commit-editor {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-}
-#commit-images {
-  overflow: auto;
 }
 .tree-message {
   font-size: 12px;
@@ -738,11 +734,6 @@ aside {
   flex: 0 0 11px;
   color: var(--muted);
 }
-.search-file > svg:nth-child(2) {
-  width: 15px;
-  height: 15px;
-  color: var(--muted);
-}
 .search-count {
   flex: none;
   min-width: 18px;
@@ -811,7 +802,7 @@ aside {
   border-radius: 5px;
   height: 29px;
   padding: 0 8px 0 calc(6px + var(--depth) * 13px);
-  color: var(--soft);
+  color: var(--ink);
   font-size: 12.5px;
   text-align: left;
 }
@@ -821,7 +812,16 @@ aside {
 .tree-row.selected,
 .tree-row.selected:hover {
   background: var(--selected);
-  color: var(--ink);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.tree-row.selected .row-name {
+  font-weight: 650;
+}
+.tree-row.selected .row-folder {
+  color: var(--soft);
+}
+.flat .indent-spacer {
+  display: none;
 }
 .tree-row svg:first-child,
 .indent-spacer {
@@ -829,10 +829,40 @@ aside {
   height: 11px;
   flex: 0 0 11px;
 }
-.tree-row > svg:nth-child(2) {
-  width: 15px;
-  height: 15px;
-  color: var(--muted);
+.tree-row > svg:nth-child(2),
+.search-file > svg:nth-child(2),
+.tree-naming > svg,
+.quick-row > svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.85;
+  color: color-mix(in srgb, var(--file-tone, var(--muted)) 80%, var(--ink));
+}
+.icon-image,
+.icon-video {
+  --file-tone: #9965de;
+}
+.icon-script,
+.icon-program {
+  --file-tone: #418de1;
+}
+.icon-resource,
+.icon-archive {
+  --file-tone: #de823e;
+}
+.icon-scene,
+.icon-braces {
+  --file-tone: #269c9a;
+}
+.icon-json,
+.icon-database {
+  --file-tone: #c79121;
+}
+.icon-config {
+  --file-tone: #738eac;
+}
+.icon-audio {
+  --file-tone: #d05a8e;
 }
 .tree-row.directory > svg:nth-child(2) {
   color: var(--green);
@@ -848,6 +878,8 @@ aside {
   flex: 0 1 auto;
 }
 .row-folder {
+  direction: rtl;
+  text-align: left;
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
@@ -855,6 +887,14 @@ aside {
   white-space: nowrap;
   font-size: 11px;
   color: var(--muted);
+}
+.flat .row-folder {
+  container-type: inline-size;
+}
+@container (width < 42px) {
+  .row-folder > bdi {
+    display: none;
+  }
 }
 /* A new file's name being typed, in a row where the file will show. */
 .tree-naming {
@@ -871,12 +911,6 @@ aside {
 }
 .tree-naming.beside-checks {
   --inset: 19px;
-}
-.tree-naming > svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  color: var(--muted);
 }
 .tree-naming input {
   flex: 1 1 auto;
@@ -1140,8 +1174,11 @@ footer {
   width: 13px;
   height: 13px;
   margin: 0 1px 0 5px;
-  accent-color: var(--green);
   cursor: pointer;
+}
+.tree-check,
+.select-all input {
+  accent-color: color-mix(in srgb, var(--muted) 68%, var(--green));
 }
 .tree-check:disabled {
   cursor: default;
@@ -1279,9 +1316,6 @@ footer {
 }
 .quick-row[aria-selected="true"] {
   background: var(--selected);
-}
-.quick-row > svg {
-  color: var(--muted);
 }
 .quick-name {
   flex: none;
@@ -1790,21 +1824,52 @@ footer {
   font-size: 12.5px;
   color: var(--soft);
 }
-.about-credits {
-  padding-top: 10px;
-  color: var(--muted);
-}
 .about .about-update {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 6px;
+  gap: 4px 8px;
   min-height: 24px;
-  margin-bottom: 10px;
+  font-size: 12px;
   color: var(--muted);
 }
-.about-update:has(#update-text:empty):has(#update-action[hidden]) {
-  visibility: hidden;
+#update-text:empty {
+  display: none;
+}
+.about .about-summary {
+  margin: 20px 0 22px;
+  color: var(--ink);
+  font:
+    16px/1.6 Georgia,
+    "Songti SC",
+    SimSun,
+    serif;
+  letter-spacing: 0.04em;
+}
+.about-links {
+  display: flex;
+  gap: 12px;
+  margin: 6px 0 18px;
+}
+.about-links button {
+  padding: 4px;
+  gap: 5px;
+  color: var(--accent);
+  font-size: 12px;
+  border-radius: 4px;
+}
+.about-links button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.about-links svg {
+  width: 12px;
+  height: 12px;
+}
+.about small {
+  font-size: 11px;
+  color: var(--muted);
 }
 /* A new version is installed: restarting starts it. */
 .update-ready {
@@ -1880,7 +1945,6 @@ footer {
   margin: 0;
   width: 13px;
   height: 13px;
-  accent-color: var(--green);
 }
 /* One line until it is used: the file list gets the room meanwhile. */
 #commit-message {
@@ -2673,18 +2737,59 @@ footer {
   color: var(--muted);
 }
 /* Pictures: the committed copy and the current one side by side, stacked when narrow. */
-#image-view {
+#image-view,
+#commit-images {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.picture-zoom {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  margin-top: 12px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.picture-zoom button {
+  height: 26px;
+  min-width: 28px;
+  padding: 0 6px;
+  border-radius: 5px;
+}
+.picture-zoom button:hover:not(:disabled) {
+  background: var(--rail);
+}
+.picture-zoom button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--ink);
+  font-weight: 600;
+}
+.picture-zoom button:disabled {
+  opacity: 0.35;
+}
+.picture-zoom output {
+  width: 52px;
+  text-align: center;
+  color: var(--ink);
+}
+.picture-zoom button[aria-pressed] + button:not([aria-pressed]) {
+  margin-left: 8px;
 }
 .pictures {
+  flex: 1;
+  overflow: auto;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   grid-auto-rows: minmax(260px, 1fr);
-  gap: 18px;
-  min-height: 100%;
-  padding: 20px;
+  gap: 14px;
+  padding: 12px 16px 16px;
 }
 .picture {
   display: flex;
@@ -2696,20 +2801,25 @@ footer {
 .picture-frame {
   position: relative;
   flex: 1;
-  min-height: 200px;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  padding: 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
 }
-/* Centred and shrunk to fit, never enlarged; a checkerboard shows through transparency. */
 .picture-frame img {
-  position: absolute;
-  inset: 16px;
+  flex: none;
   margin: auto;
-  max-width: calc(100% - 32px);
-  max-height: calc(100% - 32px);
-  background: repeating-conic-gradient(var(--line) 0 25%, var(--bg) 0 50%) 0 0 /
-    16px 16px;
+  background: repeating-conic-gradient(
+      color-mix(in srgb, var(--line) 57%, var(--bg)) 0 25%,
+      var(--bg) 0 50%
+    )
+    0 0 / 16px 16px;
+}
+.picture-frame img.pixelated {
+  image-rendering: pixelated;
 }
 .picture-note {
   position: absolute;
@@ -3399,10 +3509,6 @@ footer {
   opacity: 0.45;
 }
 
-#about-github {
-  margin-top: 12px;
-  color: var(--accent);
-}
 #about-error,
 #shortcut-notice.problem {
   color: var(--red);

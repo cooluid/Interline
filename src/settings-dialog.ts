@@ -49,16 +49,20 @@ export class SettingsDialog {
       tab.onclick = () => this.select(section);
       tab.onkeydown = (event) => this.moveBetweenTabs(event, section);
     }
-    el("about-github").onclick = async () => {
-      const error = el("about-error");
-      error.hidden = true;
-      try {
-        await api.openLink("https://github.com/cooluid/Interline");
-      } catch (reason) {
-        error.textContent = String(reason);
-        error.hidden = false;
-      }
-    };
+    for (const link of this.dialog.querySelectorAll<HTMLButtonElement>(
+      ".about-links button",
+    )) {
+      link.onclick = async () => {
+        const error = el("about-error");
+        error.hidden = true;
+        try {
+          await api.openLink(link.title);
+        } catch (reason) {
+          error.textContent = String(reason);
+          error.hidden = false;
+        }
+      };
+    }
     el("close-settings").onclick = () => this.dialog.close();
     // The section list has the focus when the window opens; its ring shows only once the
     // keyboard moves around, so that opening the window doesn't look like an error.

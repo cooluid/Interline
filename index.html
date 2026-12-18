@@ -1231,8 +1231,8 @@
                 <i></i><i></i><i></i>
               </div>
               <h3>Interline<span>行间</span></h3>
-              <p id="about-version"></p>
               <p class="about-update" aria-live="polite">
+                <span id="about-version"></span>
                 <span id="update-text"></span
                 ><button
                   id="update-action"
@@ -1241,21 +1241,31 @@
                   hidden
                 ></button>
               </p>
-              <p data-i18n="settings.about.summary">
-                浏览本地改动、编辑文本并提交推送的桌面应用。
+              <p class="about-summary" data-i18n="settings.about.summary">
+                在行与行之间，看见变化。
               </p>
-              <button
-                id="about-github"
-                class="quiet"
-                title="https://github.com/cooluid/Interline"
-              >
-                <span data-i18n="settings.github"></span
-                ><i data-icon="external"></i>
-              </button>
+              <p data-i18n="settings.about.credits">
+                由 cooluid 独立设计与开发
+              </p>
+              <div class="about-links">
+                <button
+                  id="about-github"
+                  type="button"
+                  title="https://github.com/cooluid/Interline"
+                >
+                  GitHub<i data-icon="external"></i>
+                </button>
+                <button
+                  id="about-feedback"
+                  type="button"
+                  title="https://github.com/cooluid/Interline/issues/new"
+                >
+                  <span data-i18n="settings.about.feedback">意见反馈</span>
+                  <i data-icon="external"></i>
+                </button>
+              </div>
               <p id="about-error" role="alert" hidden></p>
-              <p class="about-credits" data-i18n="settings.about.credits">
-                基于 Tauri 与 CodeMirror 构建 · MIT 许可证
-              </p>
+              <small>© 2026 cooluid</small>
             </div>
           </section>
         </div>
