@@ -112,7 +112,11 @@ function build(paths: string[], collectFiles: boolean) {
       const slash = path.indexOf("/", start);
       const last = slash < 0;
       const name = last ? path.slice(start) : path.slice(start, slash);
-      let node = parent.children!.get(name);
+      // A diff may contain both a file and the old directory it replaced.
+      // Keep both rows addressable, whichever path arrives first.
+      const key = last ? name : name + "/";
+      const siblings = parent.children!;
+      let node = siblings.get(key);
       if (!node) {
         node = {
           name,
@@ -120,7 +124,9 @@ function build(paths: string[], collectFiles: boolean) {
           children: last ? undefined : new Map(),
           files: [],
         };
-        parent.children!.set(name, node);
+        siblings.set(key, node);
+        const directory = last ? siblings.get(name + "/") : node;
+        if (directory && siblings.has(name)) directory.path += "/";
       }
       if (collectFiles || last) node.files.push(path);
       if (last) break;
@@ -232,7 +238,8 @@ function row(entry: Entry, options: TreeOptions) {
   }
   const name = document.createElement("span");
   name.className = "row-name";
-  name.textContent = node.path.endsWith("/") ? t("svn.properties") : node.name;
+  name.textContent =
+    !node.children && node.path.endsWith("/") ? t("svn.properties") : node.name;
   item.append(name);
   const folder = node.path.slice(0, Math.max(node.path.lastIndexOf("/"), 0));
   if (options.flat && folder) {

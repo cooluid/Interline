@@ -2,6 +2,7 @@
 //! repository's hooks and filters, as `git` on the command line would.
 
 use crate::workspace::{self, io_error, Status};
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -435,7 +436,8 @@ const FROM_STDIN: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
 
 /// The selected changed paths, plus the source path of each rename.
 fn expand(snapshot: &workspace::Snapshot, selected: &[String]) -> Result<Vec<String>, String> {
-    let mut paths: Vec<String> = Vec::new();
+    let mut paths = Vec::new();
+    let mut seen = HashSet::new();
     for path in selected {
         workspace::relative(path)?;
         let Some(change) = snapshot.changes.get(path) else {
@@ -458,7 +460,7 @@ fn expand(snapshot: &workspace::Snapshot, selected: &[String]) -> Result<Vec<Str
                 .filter(|_| change.status != Status::Added),
         ) {
             workspace::relative(candidate)?;
-            if !paths.contains(candidate) {
+            if seen.insert(candidate) {
                 paths.push(candidate.clone());
             }
         }
@@ -563,6 +565,7 @@ impl SelectedIndex {
         )?;
         // A former file can now be a directory. Passing that deletion to git add
         // would recursively include unselected children. Remove its exact index entry.
+        let selected: HashSet<_> = selected.iter().collect();
         let (remove, add): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|p| {
             !selected.contains(p)
                 || snapshot
@@ -589,6 +592,49 @@ impl SelectedIndex {
             let action = tr!("读取所选改动", "Reading the selected changes");
             repo.check(action, &args, Some(pathspec(&add)), env)?;
         }
+        let changed = repo.check(
+            tr!("核对所选文件", "Checking the selected files"),
+            &[
+                "diff",
+                "--cached",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                &base,
+                "--",
+            ],
+            None,
+            env,
+        )?;
+        let allowed: HashSet<_> = paths.iter().map(String::as_bytes).collect();
+        // Adding a file can implicitly delete a whole subtree. Also check the reverse:
+        // resetting a former file after commit would unstage children that weren't picked.
+        let resets_other_paths = !preview
+            && snapshot.changes.keys().any(|path| {
+                !allowed.contains(path.as_bytes())
+                    && path
+                        .match_indices('/')
+                        .any(|(i, _)| allowed.contains(&path.as_bytes()[..i]))
+            });
+        if resets_other_paths
+            || changed
+                .split(|b| *b == 0)
+                .filter(|p| !p.is_empty())
+                .any(|p| !allowed.contains(p))
+        {
+            return Err(tr!(
+                "文件结构变化还涉及其他路径，请一并勾选相关的新增或删除文件。",
+                "These changes to the file layout also involve other paths. Select the related added or deleted files as well."
+            )
+            .into());
+        }
+        if !preview && changed.is_empty() {
+            return Err(tr!(
+                "选中的文件与上次提交相同，没有可提交的内容",
+                "The selected files match the last commit, so there's nothing to commit"
+            )
+            .into());
+        }
         Ok(Self {
             scratch,
             paths,
@@ -608,17 +654,6 @@ pub fn commit(repo: &Repo, selected: &[String], message: &str) -> Result<Option<
     let prepared = SelectedIndex::prepare(repo, selected, false)?;
     let index = prepared.scratch.path().join("index");
     let env: Env = &[("GIT_INDEX_FILE", index.as_os_str())];
-    if repo
-        .run(&["diff", "--cached", "--quiet", &prepared.base], None, env)?
-        .status
-        .success()
-    {
-        return Err(tr!(
-            "选中的文件与上次提交相同，没有可提交的内容",
-            "The selected files match the last commit, so there's nothing to commit"
-        )
-        .into());
-    }
     let head = || {
         repo.steady()
             .value(&["rev-parse", "-q", "--verify", "HEAD"])
@@ -716,33 +751,6 @@ pub fn selected_patch(repo: &Repo, selected: &[String]) -> Result<String, String
     let prepared = SelectedIndex::prepare(repo, selected, true)?;
     let index = prepared.scratch.path().join("index");
     let env: Env = &[("GIT_INDEX_FILE", index.as_os_str())];
-    let changed = repo.check(
-        tr!("核对所选文件", "Checking the selected files"),
-        &[
-            "diff",
-            "--cached",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            &prepared.base,
-            "--",
-        ],
-        None,
-        env,
-    )?;
-    let allowed: std::collections::HashSet<_> =
-        prepared.paths.iter().map(|p| p.as_bytes()).collect();
-    if changed
-        .split(|b| *b == 0)
-        .filter(|p| !p.is_empty())
-        .any(|p| !allowed.contains(p))
-    {
-        return Err(tr!(
-            "文件结构变化还涉及其他路径，请一并勾选相关的新增或删除文件后再生成。",
-            "These changes to the file layout also involve other paths. Select the related added or deleted files as well, then generate again."
-        )
-        .into());
-    }
     let unreadable = io_error(tr!("无法读取所选差异", "Couldn't read the selected diff"));
     let mut child = workspace::command(repo.root)?
         .env("GIT_INDEX_FILE", &index)
@@ -1765,6 +1773,44 @@ mod tests {
         assert_eq!(committed(&f.root), "M\ta.txt\nA\tnew.txt");
         assert_eq!(git(&f.root, &["log", "-1", "--format=%s"]), "Pick two");
         assert_eq!(status(&f.root), "M b.txt\nM  staged.txt");
+    }
+
+    #[test]
+    fn replacing_a_directory_cannot_commit_unselected_deletions() {
+        let f = repository(&[("foo/a", "a"), ("foo/b", "b")]);
+        fs::remove_dir_all(f.root.join("foo")).unwrap();
+        write(&f.root, "foo", "replacement");
+        with_repo(&f.root, |repo| {
+            let partial = paths(&["foo"]);
+            assert!(commit(repo, &partial, "partial")
+                .unwrap_err()
+                .contains("一并勾选"));
+            assert!(selected_patch(repo, &partial)
+                .unwrap_err()
+                .contains("一并勾选"));
+            assert_eq!(git(&f.root, &["log", "-1", "--format=%s"]), "initial");
+            commit(repo, &paths(&["foo", "foo/a", "foo/b"]), "all").unwrap();
+        });
+        assert_eq!(status(&f.root), "");
+    }
+
+    #[test]
+    fn deleting_a_former_file_does_not_unstage_its_children() {
+        let f = repository(&[("foo", "old")]);
+        fs::remove_file(f.root.join("foo")).unwrap();
+        write(&f.root, "foo/child", "staged");
+        git(&f.root, &["add", "-A"]);
+        write(&f.root, "foo/child", "on disk");
+        let before = git(&f.root, &["diff", "--cached"]);
+        with_repo(&f.root, |repo| {
+            assert!(commit(repo, &paths(&["foo"]), "partial")
+                .unwrap_err()
+                .contains("一并勾选"));
+            assert_eq!(git(&f.root, &["diff", "--cached"]), before);
+            commit(repo, &paths(&["foo", "foo/child"]), "all").unwrap();
+        });
+        assert_eq!(status(&f.root), "");
+        assert_eq!(git(&f.root, &["show", "HEAD:foo/child"]), "on disk");
     }
 
     #[test]

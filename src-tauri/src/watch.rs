@@ -65,7 +65,7 @@ impl ProjectWatcher {
         root: PathBuf,
         per_directory: bool,
         repository: Option<Repository>,
-        on_change: impl Fn() + Send + 'static,
+        on_change: impl Fn(bool) + Send + 'static,
     ) -> Result<Self, String> {
         let (sender, events) = mpsc::channel();
         let watcher = notify::recommended_watcher(sender).map_err(failed)?;
@@ -105,7 +105,7 @@ fn deliver(
     state: Weak<Mutex<State>>,
     root: PathBuf,
     repository: Option<Repository>,
-    on_change: impl Fn(),
+    on_change: impl Fn(bool),
 ) {
     let svn = matches!(repository, Some(Repository::Svn(_)));
     while let Ok(first) = events.recv() {
@@ -126,7 +126,7 @@ fn deliver(
         let report = batch.always
             || (!batch.paths.is_empty() && !ignored(&root, repository.as_ref(), &batch.paths));
         if report {
-            on_change();
+            on_change(batch.always || batch.relist);
         }
     }
 }
@@ -147,12 +147,16 @@ enum Relevance {
     /// Report it: Git's own state changed, or events were lost.
     Always,
     /// Paths in the work tree, relative to the root: reported unless Git ignores them all.
-    Paths(Vec<PathBuf>),
+    Paths {
+        paths: Vec<PathBuf>,
+        relist: bool,
+    },
 }
 
 #[derive(Default)]
 struct Batch {
     always: bool,
+    relist: bool,
     paths: HashSet<PathBuf>,
 }
 
@@ -161,7 +165,10 @@ impl Batch {
         match relevance {
             Relevance::None => {}
             Relevance::Always => self.always = true,
-            Relevance::Paths(paths) => self.paths.extend(paths),
+            Relevance::Paths { paths, relist } => {
+                self.paths.extend(paths);
+                self.relist |= relist;
+            }
         }
     }
 }
@@ -346,7 +353,11 @@ fn handle(
     if paths.is_empty() {
         Relevance::None
     } else {
-        Relevance::Paths(paths)
+        // Editing an existing file doesn't change the listing. An ignore rule can.
+        Relevance::Paths {
+            paths,
+            relist: !content_changed || ignore_rules,
+        }
     }
 }
 
@@ -492,6 +503,32 @@ mod tests {
     }
 
     #[test]
+    fn content_batches_only_relist_for_structural_or_ignore_changes() {
+        use notify::event::{DataChange, RemoveKind};
+        let root = Path::new("project");
+        let data = EventKind::Modify(ModifyKind::Data(DataChange::Content));
+        let event = |kind, path: &str| {
+            handle(
+                Ok(Event::new(kind).add_path(root.join(path))),
+                &Weak::new(),
+                root,
+                false,
+            )
+        };
+        let mut batch = Batch::default();
+        batch.add(event(data, "lib.rs"));
+        assert!(!batch.relist && !batch.always && !batch.paths.is_empty());
+        batch.add(event(EventKind::Remove(RemoveKind::File), "old.rs"));
+        batch.add(event(data, "lib.rs"));
+        assert!(batch.relist);
+        assert!(matches!(
+            event(data, ".gitignore"),
+            Relevance::Paths { relist: true, .. }
+        ));
+        assert!(matches!(event(data, ".git/index"), Relevance::Always));
+    }
+
+    #[test]
     fn filters_irrelevant_paths() {
         assert!(relevant(Path::new("src/main.rs"), false));
         assert!(relevant(Path::new(".git/index"), false));
@@ -554,7 +591,7 @@ mod tests {
     ) -> (ProjectWatcher, Receiver<()>) {
         let (sender, changes): (Sender<()>, _) = mpsc::channel();
         let watcher =
-            ProjectWatcher::start(root.to_owned(), per_directory, repository, move || {
+            ProjectWatcher::start(root.to_owned(), per_directory, repository, move |_| {
                 let _ = sender.send(());
             })
             .unwrap();

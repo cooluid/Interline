@@ -169,3 +169,43 @@ test("保存时保留文件原来的换行方式", async ({ page }) => {
     );
   }
 });
+
+test("切换文件的读取尚未完成时，保留原编辑器中的新输入", async ({ page }) => {
+  await openFile(page, "example.txt");
+  await page.evaluate(() => window.fixture.holdNext("read_document"));
+  await page.locator('#tree [data-path="short.txt"]').click();
+  await expect(page.locator("#status")).toHaveText("正在读取…");
+  await page.locator("#editor .cm-line").first().click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" edited");
+  await page.evaluate(() => window.fixture.finishHeld());
+  await expect(page.locator("#status")).toHaveText("尚未保存");
+  await expect(page.locator("#filename")).toHaveText("example.txt");
+  await expect(page.locator("#editor .cm-line").first()).toHaveText(
+    "Line 1 edited",
+  );
+  await page.keyboard.press((await modifier(page)) + "+z");
+  await expect(page.locator("#status")).toHaveText("已保存");
+});
+
+test("只改正文时复用文件列表，同批有新增文件时重新列出", async ({ page }) => {
+  await openFile(page, "example.txt");
+  const before = await page.evaluate(() => {
+    window.fixture.setDisk("example.txt", "edited elsewhere");
+    void window.fixture.changed(false);
+    return window.fixture.fileListings();
+  });
+  await expect(page.locator("#editor .cm-line").first()).toHaveText(
+    "edited elsewhere",
+  );
+  expect(await page.evaluate(() => window.fixture.fileListings())).toBe(before);
+  await page.evaluate(async () => {
+    window.fixture.setDisk("created.txt", "new");
+    await window.fixture.changed();
+    await window.fixture.changed(false);
+  });
+  await expect(page.locator('#tree [data-path="created.txt"]')).toBeVisible();
+  expect(await page.evaluate(() => window.fixture.fileListings())).toBe(
+    before + 1,
+  );
+});

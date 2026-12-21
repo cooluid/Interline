@@ -128,8 +128,10 @@ export function setUpAppMenus(host: AppMenuHost) {
   contextMenu(
     "#tree .tree-row",
     (row) => {
-      const path = row.dataset.path!;
       const folder = row.classList.contains("directory");
+      const path = folder
+        ? row.dataset.path!.replace(/\/$/, "")
+        : row.dataset.path!;
       const root = host.root();
       return [
         !!root &&

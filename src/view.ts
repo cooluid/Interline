@@ -251,6 +251,11 @@ export class View {
   }
 
   status() {
+    this.documentStatus();
+    this.versionControl();
+  }
+
+  documentStatus() {
     const { workspace, doc, operations } = this;
     const { editor, file } = doc;
     const dirty = doc.dirty;
@@ -374,6 +379,13 @@ export class View {
       !editor || !file?.encoding || doc.conflicted;
 
     if (history) picker.hidden = true;
+    const matches = button("selection-count");
+    const count = !history && !doc.preview && editor?.matches?.count;
+    matches.hidden = !count;
+    if (count) {
+      matches.textContent = t("matches.count", { count });
+      matches.title = t("matches.next");
+    }
     if (editor && doc.path && !doc.preview && !history) {
       const { line, column, selections } = editor.cursor;
       el("cursor").textContent =
@@ -382,7 +394,6 @@ export class View {
     } else {
       el("cursor").textContent = "";
     }
-    this.versionControl();
   }
 
   /** The third view button: Image for SVG, Preview for Markdown, hidden otherwise. */

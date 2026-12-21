@@ -488,9 +488,9 @@ async fn open_project(
     let watching = repository.clone();
     let watcher = blocking(move || {
         let linux = cfg!(target_os = "linux");
-        watch::ProjectWatcher::start(watched.clone(), linux, watching, move || {
+        watch::ProjectWatcher::start(watched.clone(), linux, watching, move |relist| {
             let target = EventTarget::webview_window(label.as_str());
-            let _ = app.emit_to(target, "workspace-changed", &watched);
+            let _ = app.emit_to(target, "workspace-changed", (&watched, relist));
         })
     })
     .await?;
@@ -1328,7 +1328,7 @@ mod tests {
     use super::*;
 
     fn open(session: &Session, label: &str, root: &Path) {
-        let watcher = watch::ProjectWatcher::start(root.to_path_buf(), true, None, || {}).unwrap();
+        let watcher = watch::ProjectWatcher::start(root.to_path_buf(), true, None, |_| {}).unwrap();
         *session.window(label).unwrap().project.lock().unwrap() = Some(OpenProject {
             terminal: Arc::default(),
             working_diff: Arc::default(),

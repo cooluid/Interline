@@ -825,7 +825,7 @@ fn the_watcher_reports_svn_commands_and_skips_ignored_paths() {
     let repository = Some(Repository::Svn(f.wc.clone()));
     let per_directory = cfg!(target_os = "linux");
     let _watcher =
-        crate::watch::ProjectWatcher::start(f.root.clone(), per_directory, repository, move || {
+        crate::watch::ProjectWatcher::start(f.root.clone(), per_directory, repository, move |_| {
             let _ = sender.send(());
         })
         .unwrap();

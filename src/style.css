@@ -2251,8 +2251,23 @@ footer {
 .status-dot.unsaved {
   background: var(--accent);
 }
-#cursor {
+#selection-count {
   margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--green);
+  background: var(--green-bg);
+  white-space: nowrap;
+}
+#selection-count:hover {
+  color: var(--ink);
+}
+#selection-count[hidden] + #cursor {
+  margin-left: auto;
+}
+#cursor {
   white-space: pre;
 }
 /* The label sizes the control; a transparent native select on top does the choosing. */
@@ -2303,6 +2318,47 @@ footer {
   scrollbar-gutter: stable;
   font-family: "IBM Plex Mono", "SFMono-Regular", Menlo, monospace;
   line-height: 1.75;
+}
+/* Keep the overview outside the native scrollbar and the same width while selecting. */
+#editor .cm-scroller {
+  margin-right: 12px;
+}
+.selection-overview {
+  position: absolute;
+  right: 0;
+  top: 3px;
+  bottom: 3px;
+  width: 12px;
+}
+.selection-overview:not(:empty) {
+  background: color-mix(in srgb, var(--green) 5%, transparent);
+}
+.selection-overview button {
+  position: absolute;
+  width: 100%;
+  height: var(--tick-height);
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+.selection-overview button::before,
+.selection-overview:not(:empty)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  left: 1px;
+  right: 1px;
+  height: 3px;
+  background: var(--green);
+  border-radius: 1px;
+}
+.selection-overview button:hover::before {
+  background: var(--ink);
+}
+.selection-overview:not(:empty)::after {
+  top: var(--current-line);
+  background: var(--accent);
+  pointer-events: none;
 }
 .cm-editor .cm-content {
   padding: 12px 0 65px;

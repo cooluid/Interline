@@ -111,3 +111,33 @@ test("提交以后，历史的最上面是新的提交", async ({ page }) => {
     "Write the history tests",
   );
 });
+
+test("推送不改变 HEAD 也会刷新远程标记，保留当前对照", async ({ page }) => {
+  await openHistory(page);
+  await page.evaluate(async () => {
+    window.fixture.aheadBy(250);
+    await window.fixture.changed();
+  });
+  const area = page.locator("#tree-area");
+  await area.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.historyReads().pages.length))
+    .toBeGreaterThanOrEqual(2);
+  await area.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  const previous = rows(page).filter({
+    has: page.locator(".commit-subject", { hasText: /^Commit 10$/ }),
+  });
+  await expect(previous.locator(".commit-ref")).toHaveText("origin/main");
+  await previous.click();
+  await files(page).locator('[data-path="src/app.ts"]').click();
+  await expect(page.locator("#commit-file")).toHaveText("src/app.ts");
+  await page.locator("#push").click();
+  await expect(previous.locator(".commit-ref")).toHaveCount(0);
+  await expect(previous).toHaveAttribute("aria-selected", "true");
+  await area.evaluate((el) => (el.scrollTop = 0));
+  const top = rows(page).first();
+  await expect(top.locator(".commit-unpushed")).toHaveCount(0);
+  await expect(top.locator(".commit-ref")).toHaveText(["main", "origin/main"]);
+  await expect(rows(page).nth(1).locator(".commit-ref")).toHaveText("v1.0");
+  await expect(page.locator("#commit-file")).toHaveText("src/app.ts");
+});

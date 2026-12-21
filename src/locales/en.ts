@@ -313,6 +313,9 @@ export const en: Record<keyof typeof zh, Message> = {
   "status.saved": "Saved",
   "status.deleted": "Deleted",
   "status.watching": "Watching for changes",
+  "matches.count": ({ count }) => plural(count, "match", "matches"),
+  "matches.next": "Click for next match, Shift-click for previous",
+  "matches.line": "Go to line {line}",
   "status.cursor": "Ln {line}, Col {column}",
   "status.selections": ({ count }) =>
     ` (${plural(count, "selection", "selections")})`,

@@ -465,3 +465,33 @@ test("放弃所选只管勾选的文件；只剩一个时按单个文件询问",
   await page.getByRole("checkbox", { name: "提交时包含 short.txt" }).uncheck();
   await expect(page.locator("#discard-selected")).toBeDisabled();
 });
+
+test("文件与同名目录互换时，文件和目录可分别展开及勾选", async ({ page }) => {
+  await page.evaluate(async () => {
+    window.fixture.setChange("foo", { status: "A", oldPath: null });
+    window.fixture.setChange("foo/a", { status: "D", oldPath: null });
+    window.fixture.setChange("bar/b", { status: "A", oldPath: null });
+    window.fixture.setChange("bar", { status: "D", oldPath: null });
+    await window.fixture.changed();
+  });
+  await expect(page.locator("#total")).toHaveText("6");
+  await page.locator("#changes-view").click();
+  for (const [name, child] of [
+    ["foo", "a"],
+    ["bar", "b"],
+  ]) {
+    const directory = page.locator(`#tree .directory[data-path="${name}/"]`);
+    const file = page.locator(`#tree [data-path="${name}"]`);
+    const nested = page.locator(`#tree [data-path="${name}/${child}"]`);
+    await expect(directory).toHaveText(name);
+    await expect(nested).toBeVisible();
+    await directory.click();
+    await expect(nested).toHaveCount(0);
+    await expect(file).toBeVisible();
+    await directory.click();
+    await file.focus();
+    await page.keyboard.press("Space");
+    await expect(file.locator("..").locator("input")).not.toBeChecked();
+    await expect(nested.locator("..").locator("input")).toBeChecked();
+  }
+});

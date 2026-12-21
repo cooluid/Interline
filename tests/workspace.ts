@@ -352,6 +352,7 @@ let menuShown: MenuEntry[] | null = null;
 let clipboard: string | null = null;
 /** How often the open file was read in full, and how often found unchanged. */
 const documentReads = { full: 0, unchanged: 0 };
+let fileListings = 0;
 /** How often pictures were read in full, and how often found unchanged. */
 const pictureReads = { full: 0, unchanged: 0 };
 /** Whether the next search waits for `finishSearch`, and the one waiting: it ends with its
@@ -384,7 +385,8 @@ const fixture = {
   /** Adds or replaces a change in the fake repository. */
   setChange: (path: string, change: Change) => void (changes[path] = change),
   /** Reports a file system change the way the Rust watcher does. */
-  changed: () => emit("workspace-changed", root),
+  changed: (relist = true) => emit("workspace-changed", [root, relist]),
+  fileListings: () => fileListings,
   /** The Finder asks the app to open `file` in the project at `at`, as a double click does. */
   openFile: (file: string | null, at = root) =>
     emit("open-file", { root: at, file }),
@@ -392,6 +394,14 @@ const fixture = {
   prompts: () => prompts,
   /** The text of the last confirmation the app asked for. */
   lastPrompt: () => lastPrompt,
+  aheadBy: (count: number) => {
+    branch.ahead = count;
+    for (let i = 0; i < history.length; i++) {
+      history[i].unpushed = i < count;
+      history[i].refs = history[i].refs.filter((ref) => ref !== "origin/main");
+    }
+    history[count].refs.push("origin/main");
+  },
   /** Makes switching branches refuse to overwrite the changes to `files`. */
   blockSwitch: (files: string[]) => void (blockedFiles = files),
   /** Lists the branches as if there were more than the backend reads. */
@@ -804,6 +814,7 @@ mockIPC(
         return { stamp, unchanged: false, current: entry.current, base };
       }
       case "list_files":
+        fileListings++;
         // Like the backend, a repository's tracked files only: the interface adds the
         // untracked ones from the changes.
         return operation(command, () => {}).then(() => ({
@@ -857,7 +868,11 @@ mockIPC(
           return { stamp, unchanged: true, exists: false, text: null };
         }
         documentReads.full++;
-        return { ...read, stamp, unchanged: false };
+        return operation(command, () => {}).then(() => ({
+          ...read,
+          stamp,
+          unchanged: false,
+        }));
       }
       case "save_document": {
         if (disk.get(path) !== input.before)
@@ -1027,7 +1042,7 @@ mockIPC(
             : (input.skip as number);
         const limit = input.limit as number;
         return {
-          commits: history.slice(skip, skip + limit),
+          commits: structuredClone(history.slice(skip, skip + limit)),
           more: skip + limit < history.length,
         };
       }
@@ -1064,6 +1079,11 @@ mockIPC(
             branch.publication = null;
           }
           branch.ahead = 0;
+          for (const commit of history) {
+            commit.unpushed = false;
+            commit.refs = commit.refs.filter((ref) => ref !== branch.upstream);
+          }
+          if (branch.upstream) history[0].refs.push(branch.upstream);
         });
       case "check_upstream":
         remoteChecks++;

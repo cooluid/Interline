@@ -72,7 +72,7 @@ export class Workspace {
       !(change.group && this.conflictedGroups.has(change.group))
     );
   }
-  /** Worked out once per snapshot: the status bar asks on every keystroke. */
+  /** Worked out once per snapshot, independently of which files are checked. */
   get committablePaths() {
     if (this.committableFor !== this.snapshot) {
       this.committableFor = this.snapshot;
@@ -92,13 +92,17 @@ export class Workspace {
       ? this.included.has(path)
       : !this.excluded.has(path);
   }
+  private selectedCache?: string[];
   get selected() {
-    return this.committablePaths.filter((path) => this.chosen(path));
+    return (this.selectedCache ??= this.committablePaths.filter((path) =>
+      this.chosen(path),
+    ));
   }
   readonly selection = {
     allows: (path: string) => this.committable(path),
     has: (path: string) => this.committable(path) && this.chosen(path),
     set: (paths: string[], included: boolean) => {
+      this.selectedCache = undefined;
       for (const path of this.withGroups(paths)) {
         if (!this.committable(path)) continue;
         const unversioned = !!this.change(path)?.unversioned;
@@ -139,6 +143,7 @@ export class Workspace {
     this.listedOnce = false;
     this.filesTruncated = false;
     this.snapshot = emptySnapshot();
+    this.selectedCache = undefined;
     this.toggled.changes.clear();
     this.toggled.files.clear();
     this.toggled.history.clear();
@@ -153,7 +158,9 @@ export class Workspace {
    * Reloads the change list (and file list in the files scope). Returns undefined when the
    * result was superseded by a newer refresh or another project.
    */
-  async refresh(): Promise<{ revision: number; changed: boolean } | undefined> {
+  async refresh(
+    relist = true,
+  ): Promise<{ revision: number; changed: boolean } | undefined> {
     const root = this.root;
     if (!root) return;
     const id = ++this.revision;
@@ -161,7 +168,23 @@ export class Workspace {
     const state = await api.readChanges(root);
     if (stale()) return;
     let changed = JSON.stringify(state) !== JSON.stringify(this.snapshot);
-    this.snapshot = state;
+    if (changed) {
+      this.snapshot = state;
+      this.selectedCache = undefined;
+      this.reconcileSelection(state);
+    }
+    if (this.scope === "files" && (relist || !this.listedOnce)) {
+      const listing = await api.listFiles(root);
+      if (stale()) return;
+      changed = this.takeListing(listing) || changed;
+    } else if (changed && this.listedOnce) {
+      // Untracked files come from the changes, so they may have changed alone.
+      this.mergeUntracked();
+    }
+    return { revision: id, changed };
+  }
+
+  private reconcileSelection(state: Snapshot) {
     // Groups can change in a terminal. New members inherit an existing exclusion,
     // and a conflict prevents the whole operation, including a recursive revert.
     this.conflictedGroups.clear();
@@ -179,15 +202,6 @@ export class Workspace {
     // A file added to version control in a terminal goes back to being included by default.
     for (const path of this.included)
       if (!state.changes[path]?.unversioned) this.included.delete(path);
-    if (this.scope === "files") {
-      const listing = await api.listFiles(root);
-      if (stale()) return;
-      changed = this.takeListing(listing) || changed;
-    } else if (changed && this.listedOnce) {
-      // Untracked files come from the changes, so they may have changed alone.
-      this.mergeUntracked();
-    }
-    return { revision: id, changed };
   }
 
   /**
@@ -285,8 +299,10 @@ export class Workspace {
     for (let i = 1; i <= parts.length; i++) {
       const each = parts.slice(0, i).join("/");
       // Directories in the changes scope start open; in the files scope, closed.
-      if (this.scope !== "files") toggled.delete(each);
-      else toggled.add(each);
+      if (this.scope !== "files") {
+        toggled.delete(each);
+        toggled.delete(each + "/");
+      } else toggled.add(each);
     }
   }
 

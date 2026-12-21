@@ -81,8 +81,7 @@ export const CANCELLED = ["操作已取消", "Operation cancelled"];
 export interface OperationHost {
   /** Redraws everything. */
   render(): void;
-  /** Re-reads the workspace; `force` drops an unsaved draft of the open file. */
-  refresh(force: boolean): Promise<void>;
+  refresh(dropDraft?: () => boolean): Promise<void>;
   confirm(message: string, okLabel: string): Promise<boolean>;
   /** Shows a message that does not stop the operation, such as a warning after it. */
   notify(message: string): void;
@@ -136,7 +135,7 @@ export class Operations {
   private async run(
     kind: OperationKind,
     action: (root: string) => Promise<unknown>,
-    dropDraft = false,
+    dropDraft?: () => boolean,
   ) {
     const root = this.workspace.root;
     if (!root || this.busy) return false;
@@ -152,7 +151,7 @@ export class Operations {
     this.running = undefined;
     this.cancelling = false;
     this.host.render();
-    await this.host.refresh(dropDraft && !failure);
+    await this.host.refresh(failure ? undefined : dropDraft);
     if (failure && !CANCELLED.includes(String(failure.error)))
       throw failure.error;
     return !failure;
@@ -237,15 +236,16 @@ export class Operations {
       ))
     )
       return false;
+    const draft = this.doc.captureDraft();
     if (!(await this.doc.canLeave())) return false;
-    let result = await this.switchOnce(target, false, !!goneWorktree);
+    let result = await this.switchOnce(target, false, draft, !!goneWorktree);
     if (result?.kind === "blocked") {
       const leave = await this.host.confirm(
         leaveQuestion(target, result.branch, result.files),
         t("switch.leave.ok"),
       );
       if (!leave) return false;
-      result = await this.switchOnce(target, true);
+      result = await this.switchOnce(target, true, draft);
     }
     if (result?.kind !== "done") return false;
     if (result.kept) this.host.notify(result.kept);
@@ -255,6 +255,7 @@ export class Operations {
   private async switchOnce(
     target: SwitchTarget,
     leave: boolean,
+    draft: (() => boolean) | undefined,
     prune = false,
   ) {
     let result: Switched | undefined;
@@ -264,7 +265,7 @@ export class Operations {
         if (prune) await api.pruneWorktrees(root);
         result = await api.switchBranch(root, target, leave);
       },
-      true,
+      () => result?.kind === "done" && !!draft?.(),
     );
     return result;
   }
@@ -287,7 +288,8 @@ export class Operations {
       return this.run("discard", (root) => api.discardChanges(root, [path]));
     }
     const name = path.slice(path.lastIndexOf("/") + 1);
-    const open = path === this.doc.path;
+    const approved =
+      path === this.doc.path ? this.doc.captureDraft() : undefined;
     const trash = this.host.trashName();
     const [question, okLabel] =
       change.status === "D"
@@ -301,13 +303,13 @@ export class Operations {
               t("discard.changes.question", { name, trash }),
               t("discard.changes"),
             ];
-    const draft = open && this.doc.dirty ? t("discard.draftLost") : "";
+    const draft = approved ? t("discard.draftLost") : "";
     if (!(await this.host.confirm(question + draft, okLabel))) return false;
     // Only the open file's draft goes with it; another file's leaves the editor alone.
     return this.run(
       "discard",
       (root) => api.discardChanges(root, [path]),
-      open,
+      approved,
     );
   }
 
@@ -321,18 +323,20 @@ export class Operations {
     const chosen = this.discardableOf(this.workspace.withGroups(paths));
     if (this.busy || !chosen.length) return false;
     if (chosen.length === 1) return this.discardOne(chosen[0]);
-    const open = chosen.includes(this.doc.path);
+    const approved = chosen.includes(this.doc.path)
+      ? this.doc.captureDraft()
+      : undefined;
     const question = discardManyQuestion(
       chosen.map((path) => [path, this.workspace.change(path)!.status]),
       this.host.trashName(),
-      open && this.doc.dirty,
+      !!approved,
     );
     const okLabel = t("discard.many.ok", { count: chosen.length });
     if (!(await this.host.confirm(question, okLabel))) return false;
     return this.run(
       "discard",
       (root) => api.discardChanges(root, chosen),
-      open,
+      approved,
     );
   }
 

@@ -91,10 +91,40 @@ export class History {
     try {
       const page = await api.readLog(root, 0, this.pageSize);
       if (id !== this.listId || root !== this.workspace.root) return;
-      if (page.commits[0]?.hash !== this.commits[0]?.hash) {
-        this.commits = page.commits;
-        this.more = page.more;
+      // A push or a new tag changes decorations without moving HEAD.
+      const sameHead = page.commits[0]?.hash === this.commits[0]?.hash;
+      if (sameHead && page.more && this.commits.length > page.commits.length) {
+        // A remote label may have moved here from an older loaded page. Refresh
+        // those pages only when Git decorations changed, preserving the selection.
+        const moved =
+          !this.workspace.snapshot.workingCopy &&
+          page.commits.some((commit, i) => {
+            const old = this.commits[i];
+            return (
+              commit.unpushed !== old.unpushed ||
+              commit.refs.join("\0") !== old.refs.join("\0")
+            );
+          });
+        if (moved) {
+          while (page.more && page.commits.length < this.commits.length) {
+            const next = await api.readLog(
+              root,
+              page.commits.length,
+              this.pageSize,
+            );
+            if (id !== this.listId || root !== this.workspace.root) return;
+            page.commits.push(...next.commits);
+            page.more = next.more;
+          }
+        } else {
+          page.commits = page.commits.concat(
+            this.commits.slice(page.commits.length),
+          );
+          page.more = this.more;
+        }
       }
+      this.commits = page.commits;
+      this.more = page.more;
     } finally {
       if (id === this.listId) this.loading = false;
       this.host.render();

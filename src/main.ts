@@ -87,8 +87,9 @@ const doc = new DocumentSession(workspace, {
       cancelLabel: t("confirm.discardDraft.cancel"),
     }),
   status: () => view.status(),
+  edited: () => view.documentStatus(),
   tree: () => view.tree(),
-  queueRefresh,
+  queueRefresh: () => queueRefresh(doc.name === ".gitignore"),
   opened: (path) => quickOpen.remember(path),
 });
 const operations = new Operations(workspace, doc, {
@@ -315,14 +316,18 @@ function run(action: () => Promise<unknown>) {
   void action().catch(showError);
 }
 
-async function refresh(dropDraft = false) {
-  const result = await workspace.refresh();
+async function refresh(dropDraft?: () => boolean, relist = true) {
+  const result = await workspace.refresh(relist);
   if (!result) return;
   void remoteCheck.maybe();
   if (result.changed) view.tree();
   await doc.refresh(() => workspace.isLatest(result.revision), dropDraft);
   // A commit, pull or checkout may have changed the history being shown.
-  if (workspace.scope === "history" && !workspace.snapshot.workingCopy)
+  if (
+    relist &&
+    workspace.scope === "history" &&
+    !workspace.snapshot.workingCopy
+  )
     await history.refresh();
 }
 
@@ -367,7 +372,9 @@ async function commit() {
 let refreshTimer: number | undefined;
 let refreshing = false;
 let refreshAgain = false;
-function queueRefresh() {
+let relistQueued = false;
+function queueRefresh(relist = true) {
+  relistQueued ||= relist;
   clearTimeout(refreshTimer);
   refreshTimer = window.setTimeout(() => run(queuedRefresh), REFRESH_DELAY);
 }
@@ -377,13 +384,15 @@ async function queuedRefresh() {
     return;
   }
   refreshing = true;
+  const relist = relistQueued;
+  relistQueued = false;
   try {
-    await refresh();
+    await refresh(undefined, relist);
   } finally {
     refreshing = false;
     if (refreshAgain) {
       refreshAgain = false;
-      queueRefresh();
+      queueRefresh(false);
     }
   }
 }
@@ -573,6 +582,8 @@ function formatDocument() {
 }
 button("format").onclick = formatDocument;
 button("save").onclick = () => run(save);
+button("selection-count").onclick = (event) =>
+  doc.editor?.matches?.next(event.shiftKey ? -1 : 1);
 button("discard").onclick = () => run(() => operations.discard());
 button("discard-selected").onclick = () =>
   run(() => operations.discardMany(workspace.selected));
@@ -808,9 +819,12 @@ async function start() {
     settingsDialog.show("about");
     updates.check();
   });
-  await current.listen<string>("workspace-changed", (e) => {
-    if (e.payload === workspace.root) queueRefresh();
-  });
+  await current.listen<[string, boolean]>(
+    "workspace-changed",
+    ({ payload: [root, relist] }) => {
+      if (root === workspace.root) queueRefresh(relist);
+    },
+  );
   await getCurrentWindow().onCloseRequested(async (event) => {
     // Quitting midway could leave a commit without its index update, or a pull half done.
     // A window that stays open also stops a restart into an update.

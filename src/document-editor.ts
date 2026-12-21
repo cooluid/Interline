@@ -9,6 +9,7 @@ import {
   type EditorState,
   type Extension,
 } from "@codemirror/state";
+import { selectionOverview, matchesReady } from "./selection-overview";
 import { setBase } from "./change-markers";
 import {
   comparisonState,
@@ -43,6 +44,8 @@ export class DocumentEditor {
   private comparison?: Page & { base: string | null };
   private active: Page;
   private serialized?: string;
+  private saved: Text;
+  dirty = false;
   /** The committed text; null where there is none, as in a folder that isn't a repository. */
   private base: string | null;
   /** The match a search result selected, while it stays selected. */
@@ -61,18 +64,27 @@ export class DocumentEditor {
       EditorView.updateListener.of((update) => {
         this.active.state = update.state;
         if (update.docChanged) {
+          this.dirty = !update.state.doc.eq(this.saved);
           this.serialized = undefined;
           this.comparison = undefined;
         }
-        if (update.docChanged || update.selectionSet) onUpdate();
+        if (
+          update.docChanged ||
+          update.selectionSet ||
+          update.transactions.some((tr) =>
+            tr.effects.some((e) => e.is(matchesReady)),
+          )
+        )
+          onUpdate();
       }),
     ];
     this.serialized = text;
     this.base = base;
     this.content = {
-      state: editableState(text, base, this.extensions),
+      state: editableState(text, base, this.extensions, selectionOverview),
       version: settingsVersion(),
     };
+    this.saved = this.content.state.doc;
     this.active = this.page(mode);
     this.view = new EditorView({ parent, state: this.active.state });
   }
@@ -80,8 +92,19 @@ export class DocumentEditor {
   get mode(): DocumentMode {
     return this.active === this.content ? "edit" : "diff";
   }
+  get document() {
+    return this.content.state.doc;
+  }
+  /** Saving is asynchronous. Input since the save started is still a draft. */
+  markSaved(document: Text) {
+    this.saved = document;
+    this.dirty = !this.document.eq(document);
+  }
   get text(): string {
     return (this.serialized ??= this.content.state.sliceDoc());
+  }
+  get matches() {
+    return this.view.plugin(selectionOverview);
   }
   get cursor() {
     const { doc, selection } = this.active.state;
@@ -146,9 +169,10 @@ export class DocumentEditor {
     this.serialized = text;
     this.base = base;
     this.content = {
-      state: editableState(text, base, this.extensions),
+      state: editableState(text, base, this.extensions, selectionOverview),
       version: settingsVersion(),
     };
+    this.markSaved(this.content.state.doc);
     this.active = this.page(mode);
     const length = this.active.state.doc.length;
     this.active.state = this.active.state.update({

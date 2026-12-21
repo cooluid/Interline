@@ -18,6 +18,7 @@ export interface DocumentHost {
   confirmDiscard(name: string): Promise<boolean>;
   /** Updates the toolbar and status line. */
   status(): void;
+  edited(): void;
   /** Updates everything, including the file tree. */
   tree(): void;
   queueRefresh(): void;
@@ -64,11 +65,15 @@ export class DocumentSession {
     );
   }
   get dirty() {
-    return (
-      !!this.editor &&
-      !!this.file?.exists &&
-      this.editor.text !== this.file.text
-    );
+    return !!this.file?.exists && !!this.editor?.dirty;
+  }
+
+  /** Permission to discard applies only to the exact draft the user saw. */
+  captureDraft() {
+    const editor = this.editor;
+    if (!editor || !this.dirty) return;
+    const document = editor.document;
+    return () => this.editor === editor && editor.document === document;
   }
 
   get canFormat() {
@@ -198,6 +203,7 @@ export class DocumentSession {
    */
   async select(path: string) {
     if (path === this.path) return true;
+    const draft = this.captureDraft();
     if (this.saving || !(await this.canLeave())) return false;
     const id = ++this.loadId;
     const root = this.workspace.root;
@@ -209,6 +215,8 @@ export class DocumentSession {
         : undefined;
       const data = images ? pictureFile(images) : await this.read(path, null);
       if (id !== this.loadId || this.workspace.root !== root) return false;
+      // A slow read leaves the previous document editable. Keep new input in place.
+      if (this.dirty && !draft?.()) return false;
       this.path = path;
       this.file = data;
       this.images = images;
@@ -253,7 +261,7 @@ export class DocumentSession {
       data.text ?? "",
       mode,
       comparedWith(data),
-      () => this.host.status(),
+      () => this.host.edited(),
     );
     this.host.status();
   }
@@ -276,15 +284,18 @@ export class DocumentSession {
     const base = comparedWith(data);
     if (existenceChanged || text !== this.editor.text)
       this.editor.replaceFromDisk(text, mode, base);
-    else this.editor.show(mode, base);
+    else {
+      this.editor.markSaved(this.editor.document);
+      this.editor.show(mode, base);
+    }
     this.host.status();
   }
 
   /**
    * Re-reads the open file after a workspace change; `isCurrent` reports staleness.
-   * `dropDraft` accepts the disk contents even over unsaved edits.
+   * Recheck the approved draft after the read, in case the user kept typing.
    */
-  async refresh(isCurrent: () => boolean, dropDraft = false) {
+  async refresh(isCurrent: () => boolean, dropDraft?: () => boolean) {
     if (!this.path || !this.file || this.saving || this.loading) return;
     const path = this.path;
     const id = this.loadId;
@@ -297,7 +308,7 @@ export class DocumentSession {
     const data = await this.read(
       path,
       this.encoding,
-      dropDraft ? null : (this.file.stamp ?? null),
+      dropDraft?.() ? null : (this.file.stamp ?? null),
     );
     if (
       !isCurrent() ||
@@ -309,7 +320,7 @@ export class DocumentSession {
       return;
     if (data.unchanged) return;
     this.cancelFormat();
-    if (this.dirty && !dropDraft) {
+    if (this.dirty && !dropDraft?.()) {
       // Keep the draft. Only a new Git base is taken over; a changed disk text is a conflict.
       this.conflicted =
         data.text !== this.file.text || data.exists !== this.file.exists;
@@ -350,6 +361,7 @@ export class DocumentSession {
     const { editor, file: target } = this;
     if (!this.dirty || !editor || !project || !target) return;
     if (this.saving || this.conflicted) return;
+    const document = editor.document;
     const text = editor.text;
     this.saving = true;
     this.host.status();
@@ -362,6 +374,7 @@ export class DocumentSession {
         stored(target),
       );
       target.text = text;
+      editor.markSaved(document);
     } finally {
       this.saving = false;
       this.host.status();
@@ -376,9 +389,11 @@ export class DocumentSession {
   async reopen(encoding: string) {
     const id = this.loadId;
     const path = this.path;
+    const draft = this.captureDraft();
     if (!path || this.saving || !(await this.canLeave())) return;
     const data = await this.read(path, encoding);
     if (id !== this.loadId || path !== this.path) return;
+    if (this.dirty && !draft?.()) return;
     this.encoding = encoding;
     await this.acceptDisk(data);
   }
@@ -391,6 +406,7 @@ export class DocumentSession {
     if (!project || !editor || !file?.encoding) return;
     if (this.saving || this.conflicted) return;
     const target: Stored = { encoding, bom: encoding.startsWith("UTF-16") };
+    const document = editor.document;
     const text = editor.text;
     this.saving = true;
     this.host.status();
@@ -404,6 +420,7 @@ export class DocumentSession {
         target,
       );
       Object.assign(file, { text, ...target });
+      editor.markSaved(document);
       // Read it back the same way: a short file may not be recognised as what it now is.
       this.encoding = encoding;
     } finally {
@@ -421,9 +438,10 @@ export class DocumentSession {
       await this.refreshImages(() => id === this.loadId, null);
       return true;
     }
+    const draft = this.captureDraft();
     if (!(await this.canLeave()) || id !== this.loadId) return false;
     const data = await this.read(path);
-    if (id !== this.loadId) return false;
+    if (id !== this.loadId || (this.dirty && !draft?.())) return false;
     await this.acceptDisk(data);
     return true;
   }

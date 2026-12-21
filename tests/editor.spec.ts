@@ -193,3 +193,63 @@ test("改动对照里 ⌥F5 跳到改动处，焦点在文件树上时也可以"
   await expect(cursor(page)).toHaveText(/^行 1000 /);
   await expect(page.locator(".cm-content")).toBeFocused();
 });
+
+test("双击变量显示整词分布，点击标记或计数跳转，取消选择后清除", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const lines = Array(180).fill("unrelated");
+    lines[0] = "load()";
+    lines[1] = "load(); reload(); loadData(); Load(); load();";
+    lines[179] = "load()";
+    window.fixture.setDisk("example.txt", lines.join("\r\n"));
+  });
+  await openForEditing(page, "example.txt");
+  const first = page.locator("#editor .cm-line").first();
+  await first.dblclick({ position: { x: 21, y: 10 } });
+  const count = page.locator("#selection-count");
+  const ticks = page.locator(".selection-overview button");
+  await expect(count).toHaveText("4 处匹配");
+  await expect(ticks).toHaveCount(3);
+  await ticks.first().click();
+  await expect(cursor(page)).toHaveText(/^行 1 /);
+  await expect(page.locator("#editor .cm-selectionMatch")).toHaveText([
+    "load",
+    "load",
+  ]);
+  await count.click();
+  await expect(cursor(page)).toHaveText(/^行 2 .*列 5$/);
+  await count.click();
+  await expect(cursor(page)).toHaveText(/^行 2 .*列 43$/);
+  await ticks.last().click();
+  await expect(cursor(page)).toHaveText(/^行 180 /);
+  await expect(page.locator("#editor .cm-line").last()).toBeInViewport();
+  await count.click();
+  await expect(cursor(page)).toHaveText(/^行 1 /);
+  await count.click({ modifiers: ["Shift"] });
+  await expect(cursor(page)).toHaveText(/^行 180 /);
+  await page.keyboard.press("ArrowRight");
+  await expect(count).toBeHidden();
+  await expect(ticks).toHaveCount(0);
+  await expect(page.locator("#status")).toHaveText("已保存");
+});
+
+test("匹配包含草稿，密集匹配合并色条，切换视图不遗留标记", async ({ page }) => {
+  await openForEditing(page, "large.txt");
+  await page.keyboard.insertText("Line ");
+  await page
+    .locator("#editor .cm-line")
+    .first()
+    .dblclick({ position: { x: 21, y: 10 } });
+  const count = page.locator("#selection-count");
+  await expect(count).toHaveText("4097 处匹配");
+  expect(await page.locator(".selection-overview button").count()).toBeLessThan(
+    400,
+  );
+  await page.locator("#diff-mode").click();
+  await expect(count).toBeHidden();
+  await expect(page.locator(".selection-overview")).toHaveCount(0);
+  await page.locator("#edit-mode").click();
+  await expect(count).toHaveText("4097 处匹配");
+  await expect(page.locator("#status")).toHaveText("尚未保存");
+});

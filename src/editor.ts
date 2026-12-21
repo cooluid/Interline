@@ -315,7 +315,6 @@ export async function fileExtensions(path: string): Promise<Extension> {
     drawSelection(),
     highlightActiveLineGutter(),
     highlightSpecialChars({ specialChars }),
-    highlightSelectionMatches(),
     syntaxHighlighting(syntaxColors),
     await languageSupport(path),
     // Multiple cursors as in VS Code: Alt+click adds one, Shift+Alt+drag selects a column.
@@ -333,6 +332,7 @@ export function editableState(
   text: string,
   base: string | null,
   extensions: Extension,
+  matches: Extension = highlightSelectionMatches(),
 ): EditorState {
   // CRLF only when every line ends that way. Not with a lookbehind assertion: WebKit before
   // 16.4 cannot even parse one, which stops the whole app loading (`npm run check:webkit`).
@@ -350,6 +350,7 @@ export function editableState(
       indentOnInput(),
       bracketMatching(),
       changeMarkers(base),
+      matches,
     ],
   });
 }
@@ -364,6 +365,7 @@ export function comparisonState(
     extensions: [
       extensions,
       settingsExtensions(doc.iterLines()),
+      highlightSelectionMatches(),
       unifiedMergeView({
         original: base,
         mergeControls: false,

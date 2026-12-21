@@ -234,3 +234,44 @@ test("工作树文件夹已经不在时，确认后清理记录再切换", async
   expect(calls.slice(-2)).toEqual(["prune_worktrees", "switch_branch"]);
   expect(calls).not.toContain("new_window");
 });
+
+test("切换受阻后取消，保留等待期间新增的编辑", async ({ page }) => {
+  await openFixture(page);
+  await page.locator("#edit-mode").click();
+  await page.evaluate(() => {
+    window.fixture.holdNext("switch_branch");
+    window.fixture.blockSwitch(["large.txt"]);
+    window.fixture.answerConfirm(false);
+  });
+  await openBranches(page);
+  await panel(page).locator('[data-branch="feature/login"]').click();
+  await expect(page.locator("#status")).toHaveText("正在切换分支…");
+  await page.locator("#editor .cm-line").first().click();
+  await page.keyboard.insertText("pending");
+  await page.evaluate(() => window.fixture.finishHeld());
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.prompts()))
+    .toBe(1);
+  await expect(page.locator("#branch")).toHaveText("main");
+  await expect(page.locator("#status")).toHaveText("尚未保存");
+  await expect(page.locator("#editor .cm-content")).toContainText("pending");
+});
+
+test("切换完成只放弃确认过的草稿", async ({ page }) => {
+  await openFixture(page);
+  await page.locator("#edit-mode").click();
+  const line = page.locator("#editor .cm-line").first();
+  await line.click();
+  await page.keyboard.insertText("before");
+  await page.evaluate(() => window.fixture.holdNext("switch_branch"));
+  await openBranches(page);
+  await panel(page).locator('[data-branch="feature/login"]').click();
+  await expect(page.locator("#status")).toHaveText("正在切换分支…");
+  await line.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText("after");
+  await page.evaluate(() => window.fixture.finishHeld());
+  await expect(page.locator("#branch")).toHaveText("feature/login");
+  await expect(page.locator("#status")).toHaveText("尚未保存");
+  await expect(line).toContainText("after");
+});
